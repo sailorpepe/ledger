@@ -1,3 +1,5 @@
+import { REASONS } from './showup.js'
+
 // What the page takes from outside itself, checked before it is written in.
 //
 // Two things reach the page that the app did not make. The data files — the
@@ -98,4 +100,27 @@ export function entryShaped(e) {
 
 export function backupShaped(list) {
   return Array.isArray(list) && list.every(entryShaped)
+}
+
+// The punch-outs that wait beside the log for their day to be logged, and the
+// day's form as he left it (app.js, punchedOut). Ledger wrote this itself, and
+// checks it anyway: it is read before the Log tab paints, on every launch. A
+// punch that can't be read is left out. A form that can't be read is dropped,
+// and the day is filled in from its punch again.
+const isTime = (v) => isText(v) && !Number.isNaN(Date.parse(v))
+const isShort = (s) => isObj(s) && REASONS.includes(s.id) && isNum(s.worked) && isNum(s.logged) && typeof s.used === 'boolean'
+const formOrNull = (f) => (isObj(f)
+  && ['who', 'rate', 'note', 'line', 'shortLine'].every((k) => isText(f[k])) && typeof f.off === 'boolean'
+  && orNull(isText)(f.date) && orNull((v) => ['weekday', 'saturday', 'sunday', 'fourTens'].includes(v))(f.type)
+  && orNull((v) => isNum(v) && v >= 0 && v <= 24)(f.total) && orNull(isShort)(f.short) ? f : null)
+
+export function readWaiting(raw) {
+  const { punches, clock } = isObj(raw) ? raw : {}
+  return {
+    punches: (Array.isArray(punches) ? punches : [])
+      .filter((w) => isTime(w?.punch?.inAt) && isTime(w.punch.outAt) && isNum(w.punch.exact))
+      .map(({ punch: { inAt, outAt, exact, lunchWorked }, form }) =>
+        ({ punch: { inAt, outAt, exact, lunchWorked: lunchWorked === true }, form: formOrNull(form) })),
+    clock: { of: clock?.of, form: formOrNull(clock?.form) },
+  }
 }

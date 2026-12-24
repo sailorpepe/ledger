@@ -1,10 +1,10 @@
 {
   "schedule": {
     "fy": "fy27",
-    "posted": "20261019",
-    "effective": "2026-10-19"
+    "posted": "20261215",
+    "effective": "2026-12-15"
   },
-  "source": "https://labor.illinois.gov/content/dam/soi/en/web/idol/laws-rules/conmed/documents/fy27/20261019/{County}.pdf",
+  "source": "https://labor.illinois.gov/content/dam/soi/en/web/idol/laws-rules/conmed/documents/fy27/20261215/{County}.pdf",
   "counties": {
     "Cook": [
       {
@@ -818,5 +818,5 @@
     ]
   },
   "contentHash": "c0cb32fdce4b2c19ace4412f1a391fd8d29adddc868b327d674e04a0f3f48d45",
-  "idolCurrent": "2026-10-19"
+  "idolCurrent": "2026-12-15"
 }

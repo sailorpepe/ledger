@@ -55,7 +55,7 @@
 
     <!-- The radar keeps its own row. Everything else that can need him shares
          one: the most urgent shows, the rest fold behind a +N (app.js). -->
-    <div id="radarNag" hidden></div>
+    <div id="radarNag" class="union-only" hidden></div>
     <div class="status-rows" id="statusRows">
       <div id="noticeBoard"></div>
       <div class="nag" id="backupNag" hidden></div>
@@ -64,12 +64,15 @@
 
     <div class="banked card">
       <div class="banked-main">
-        <span class="banked-k">Hours logged this plan year</span>
+        <span class="banked-k" id="weekBarsName">Hours logged this plan year</span>
         <span class="banked-v" id="bankedHours">0</span>
         <span class="banked-sub" id="bankedSub">Plan year runs June 1 – May 31</span>
       </div>
+      <div class="wbars own-only" id="weekBars" role="group" aria-labelledby="weekBarsName"></div>
       <div class="meter"><div class="meter-fill" id="meterFill"></div></div>
       <p class="meter-note" id="meterNote"></p>
+      <div class="acts own-only" id="ownActs" hidden></div>
+      <div class="week-pair union-only" id="weekPair" hidden></div>
     </div>
 
     <div class="card entry">
@@ -105,6 +108,13 @@
         </div>
       </div>
       <p class="micro punch-summary" id="punchSummary" hidden></p>
+      <div class="form-top own-only">
+        <h2 id="formTitle">Log a day</h2>
+        <div class="when" role="group" aria-labelledby="formTitle">
+          <button type="button" id="dToday" aria-pressed="true">Today</button>
+          <button type="button" id="dYesterday" aria-pressed="false">Yesterday</button>
+        </div>
+      </div>
       <div class="row2">
         <label class="line">
           <span>Date</span>
@@ -113,7 +123,7 @@
         <label class="line">
           <span>Rate</span>
           <input type="number" id="fRate" inputmode="decimal" step="0.01" min="0" placeholder="$0.00">
-          <button type="button" id="btnScale" class="scale-btn" aria-label="Pick your classification">scale</button>
+          <button type="button" id="btnScale" class="scale-btn union-only" aria-label="Pick your classification">scale</button>
         </label>
       </div>
       <label class="line">
@@ -122,13 +132,13 @@
       </label>
       <div class="sug" id="contractorSug" hidden></div>
 
-      <div class="daytype" role="group" aria-label="Day type">
+      <div class="daytype union-only" role="group" aria-label="Day type">
         <button type="button" data-day="weekday" class="on" aria-pressed="true">Weekday</button>
         <button type="button" data-day="saturday" aria-pressed="false">Saturday</button>
         <button type="button" data-day="sunday" aria-pressed="false">Sun / holiday</button>
         <button type="button" data-day="fourTens" aria-pressed="false">Four 10s</button>
       </div>
-      <p class="micro dayhint" id="dayHint" hidden></p>
+      <p class="micro dayhint union-only" id="dayHint" hidden></p>
 
       <div class="hero-hours">
         <button type="button" id="hMinus" data-step="-0.5" aria-label="fewer hours">−</button>
@@ -139,14 +149,14 @@
         <button type="button" id="hPlus" data-step="0.5" aria-label="more hours">+</button>
       </div>
 
-      <div class="shortday" id="shortBox" hidden></div>
+      <div class="shortday union-only" id="shortBox" hidden></div>
 
       <div class="tally">
         <div class="split" id="splitOut"></div>
         <output class="gross" id="grossOut">—</output>
       </div>
 
-      <details class="rulebox">
+      <details class="rulebox union-only">
         <summary id="ruleSum">How this day is paid</summary>
         <p class="ruleline" id="ruleLine"></p>
       </details>
@@ -178,6 +188,7 @@
       <div class="card pad">
         <div class="cal-dow"><span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span></div>
         <div class="cal" id="calGrid"></div>
+        <p class="cal-key" id="calKey" hidden></p>
         <div class="cal-foot" id="calFoot"></div>
         <p class="payday-line" id="paydayLine"></p>
       </div>
@@ -245,8 +256,11 @@
 <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" hidden>
   <div class="sheet-scrim" data-close></div>
   <div class="sheet-panel">
-    <div class="sheet-grab"></div>
-    <h2 id="sheetTitle" tabindex="-1">Choose</h2>
+    <div class="sheet-top">
+      <div class="sheet-grab"></div>
+      <h2 id="sheetTitle" tabindex="-1">Choose</h2>
+      <button class="sheet-x" type="button" data-close aria-label="Close"><span aria-hidden="true">&times;</span></button>
+    </div>
     <div id="sheetBody"></div>
     <button class="sheet-cancel" type="button" data-close>Close</button>
   </div>
@@ -255,9 +269,9 @@
 <nav class="tabs" role="tablist">
   <button data-go="log" class="on" type="button" aria-current="page"><i class="ic-log"></i><span>Log</span></button>
   <button data-go="certs" type="button"><i class="ic-card"></i><span>Cards</span></button>
-  <button data-go="local" type="button"><i class="ic-local"></i><span>Local</span></button>
-  <button data-go="fund" type="button"><i class="ic-fund"></i><span>Pension</span></button>
-  <button data-go="radar" type="button"><i class="ic-radar"></i><span>Radar</span></button>
+  <button data-go="local" class="union-only" type="button"><i class="ic-local"></i><span>Local</span></button>
+  <button data-go="fund" class="union-only" type="button"><i class="ic-fund"></i><span>Pension</span></button>
+  <button data-go="radar" class="union-only" type="button"><i class="ic-radar"></i><span>Radar</span></button>
 </nav>
 
 <script type="module" src="./app.js"></script>

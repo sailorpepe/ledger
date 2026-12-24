@@ -12,17 +12,19 @@ import { createDictation } from './dictation.js'
 import { STR } from './i18n.js'
 import { overtimeSource } from './overtime.js'
 import { watchForUpdate, entryBusy, updateCheck } from './update.js'
-import { linkHtml, backupShaped } from './guard.js'
+import { linkHtml, backupShaped, readWaiting } from './guard.js'
 import { appVersion } from './version.js'
+import { OT_RULES, LUNCH_RULES, LUNCH_MIN, lunchMinOk, readRules, ownSplit, weekTotals, weekStart, weekDays, byWeek } from './week.js'
+import { timesheet, hoursOf, csvLine } from './timesheet.js'
+import { PLACES, PAY_HOW, LEAVE, checkPaycheck, problems, matches, asOf, daysFor, leaveByJob } from './payday.js'
 // Every "today" and every clock time in the app is in the log's zone, Central
 // unless the member picks another — see dates.js.
 import {
   localDayKey as dayKey, calendarKey, isDayKey, atLocal, finishAfter, rolledDate, daysBetween, monthOf, stepMonth,
-  distinctDays, setZone, zoneChoice, zoneId, zoneDiffers, deviceZone, ZONES, DEVICE, shortDate, recentDate,
-} from './dates.js'
+  distinctDays, setZone, zoneChoice, zoneId, zoneDiffers, deviceZone, ZONES, DEVICE, shortDate, recentDate, addDays } from './dates.js'
 import { seal, chainHead, verifyChain, serial, oneSealPerTap } from './chain.js'
 import { dayTypeFor, holidayInWeek } from './daytype.js'
-import { judge, workedHours, punchHours, lunchClaim, floorSplit, shortDayRecord, shortDayLine, inGrievanceWindow, WILL_GRUNDY } from './showup.js'
+import { judge, workedHours, punchHours, toHalfHour, lunchClaim, floorSplit, shortDayRecord, shortDayLine, inGrievanceWindow, WILL_GRUNDY } from './showup.js'
 import { liveNotices } from './notices.js'
 import { reportHead } from './report.js'
 import { backupDue, reminderKeys } from './backupnag.js'
@@ -33,18 +35,69 @@ import { backupDue, reminderKeys } from './backupnag.js'
 // in Settings, and every date routes through LOC() so "August 2" becomes
 // "2 de agosto" for free.
 const LANG_KEY = 'ledger.lang.v1'
-let LANG = localStorage.getItem(LANG_KEY)
-  ?? ((navigator.language || '').toLowerCase().startsWith('es') ? 'es' : 'en')
+// Polish is here for the many Polish laborers in Chicagoland who read it
+// first, offered only when its words ship with the app.
+const LANGS = ['en', 'es', 'pl'].filter((l) => STR[l])
+function phoneLang() {
+  const l = (navigator.language || '').toLowerCase()
+  return l.startsWith('es') ? 'es' : l.startsWith('pl') && LANGS.includes('pl') ? 'pl' : 'en'
+}
+// A phone that ran an earlier build (it saved its skin) and never picked a
+// language keeps the one it was showing: an update must not switch a member
+// to Polish, his dates, or the language his mic listens in. He can pick
+// Polski in Settings.
+if (localStorage.getItem(LANG_KEY) == null && localStorage.getItem('ledger.theme.v1') != null) {
+  localStorage.setItem(LANG_KEY, (navigator.language || '').toLowerCase().startsWith('es') ? 'es' : 'en')
+}
+let LANG = LANGS.includes(localStorage.getItem(LANG_KEY)) ? localStorage.getItem(LANG_KEY) : phoneLang()
+// Polish nouns take three forms after a number (1 godzina, 2 godziny, 5
+// godzin). A Polish phrase can carry <key>_one, _few and _many variants: the
+// first number among its {placeholders} picks one by Polish plural rules, and
+// a fraction (7.5) keeps the phrase itself. English and Spanish have none.
+const PL_PLURAL = new Intl.PluralRules('pl')
+function plVariant(key, phrase, vars) {
+  const pl = STR.pl ?? {}
+  if (!(`${key}_one` in pl || `${key}_few` in pl || `${key}_many` in pl)) return phrase
+  for (const m of phrase.matchAll(/\{(\w+)\}/g)) {
+    const v = vars[m[1]]
+    // a job's name is never the count, even when it is a number ("582")
+    if (v == null || v === '' || m[1] === 'job') continue
+    const n = Number(String(v).replace(/\s/g, '').replace(',', '.'))
+    if (Number.isFinite(n)) return pl[`${key}_${PL_PLURAL.select(n)}`] ?? phrase
+  }
+  return phrase
+}
 function t(key, vars) {
   let out = (STR[LANG] && STR[LANG][key]) ?? STR.en[key] ?? key
+  if (vars && LANG === 'pl') out = plVariant(key, out, vars)
   if (vars) for (const k in vars) out = out.split('{' + k + '}').join(vars[k])
   return out
 }
-function LOC() { return LANG === 'es' ? 'es-MX' : 'en' + '-US' }
+function LOC() { return LANG === 'es' ? 'es-MX' : LANG === 'pl' ? 'pl-PL' : 'en' + '-US' }
 // The split literal above is armor: an earlier build did a global 'en-US' →
 // LOC() replacement that rewrote this very function's fallback into calling
 // itself — an infinite recursion for every English-language user that only
 // Spanish testing could miss. Never make this string match that pattern.
+
+/* ============================ who it is for ============================ */
+// Ledger was built for union laborers; anyone who works by the hour can use
+// it too. "Just my own hours" keeps the punch clock, the sealed record, the
+// cards, the calendar and paydays, and leaves out what belongs to the union:
+// the agreement's day types and overtime ladder, the lunch claim and show-up
+// floors, the wage scale, the Fox Valley pension meter, and the Local,
+// Pension and Radar tabs. Overtime follows the one rule he sets (week.js).
+// A phone that ran the app before this choice existed is a union member's.
+const MODE_KEY = 'ledger.mode.v1'
+const RULES_KEY = 'ledger.rules.v1'
+const MODE = localStorage.getItem(MODE_KEY) === 'own' ? 'own' : 'union'
+const OWN = () => MODE === 'own'
+const ownRules = () => readRules(localStorage.getItem(RULES_KEY))
+const setOwnRules = (patch) => localStorage.setItem(RULES_KEY, JSON.stringify({ ...ownRules(), ...patch }))
+// Where the work is: which minimum wage and which paid leave law the payday
+// check and the leave counter go by (payday.js). Not set until he says.
+const PLACE_KEY = 'ledger.place.v1'
+const ownPlace = () => { const p = localStorage.getItem(PLACE_KEY); return PLACES.includes(p) ? p : null }
+document.documentElement.dataset.mode = MODE
 
 /* ============================ time zone ============================ */
 // The work is in Chicagoland, so the log goes by Central time whatever zone
@@ -84,6 +137,36 @@ const NOTIFICATIONS_ENABLED = false
 function nativePost(msg) { try { NATIVE?.postMessage(msg) } catch { /* shell absent */ } }
 
 /* ============================ helpers ============================ */
+
+// With the keyboard up, an iPhone slides the page, and what is fixed to the
+// screen goes with it: the strip that keeps the words off the clock left the
+// clock, and the tab bar stuck out over the keys, cut in half. The strip
+// follows by as much as it slid; the tab bar waits until the typing is done.
+// Safari's own bars change the height too: only a field with the cursor in it
+// can send the tab bar away.
+//
+// A form in a sheet slides as well: --over is how much of it went past the top
+// of the screen, and its title and × come down as far, to stay below the clock.
+// An iPhone counts a box's place from the top of the screen, Chrome from the
+// top of the page, so the sheet's place is measured against the sheet itself.
+// A phone on its side has no room for a title over the keys.
+const seen = window.visualViewport
+if (seen) {
+  const follow = () => {
+    const root = document.documentElement
+    const field = document.activeElement?.matches('input, textarea, [contenteditable]')
+    root.style.setProperty('--slid', `${Math.max(0, Math.round(seen.offsetTop))}px`)
+    const typing = !!field && root.clientHeight - seen.height * seen.scale > 40
+    root.classList.toggle('typing', typing)
+    const top = (s) => $(s).getBoundingClientRect().top
+    const form = typing && !$('#sheet').hidden && seen.height * seen.scale > 300
+    const over = form ? seen.offsetTop - (top('.sheet-panel') - top('#sheet')) : -999
+    root.style.setProperty('--over', `${Math.round(over)}px`)
+  }
+  seen.addEventListener('resize', follow)
+  seen.addEventListener('scroll', follow)
+  document.addEventListener('focusout', () => setTimeout(follow, 400))
+}
 
 // Offline. The native build carries its files with it; on the web they have to
 // be cached on purpose, or the app is a blank screen in the one place it is
@@ -131,6 +214,8 @@ const pct = (n) => n == null ? '—' : n + '%'
 // 1st, 2nd, 3rd; in Spanish 1.º, 2.º, 3.º.
 const ord = (n) => {
   if (LANG === 'es') return `${n}.º`
+  // In Polish an ordinal is the number and a full stop: 10. z 13.
+  if (LANG === 'pl') return `${n}.`
   const s = ['th', 'st', 'nd', 'rd'], v = n % 100
   return n + (s[(v - 20) % 10] || s[v] || s[0])
 }
@@ -206,11 +291,11 @@ async function loadLog() {
 // A Spanish stem that is also an English word takes a Spanish ending:
 // "80 grit" is sandpaper, "gritó" is the foreman.
 const FLAGS = [
-  { id: 'injury',  label: 'Injury',        re: /\b(hurts?|injur\w*|hospital|ambulance|first aid|(strain|sprain)(ed|s)?|back went|stitches|passed out|heat (stroke|exhaustion)|(i|he|she|we|they|someone|somebody|guy|worker|laborer|apprentice|foreman|operator|co-?worker|partner|buddy) (fell|tripped|slipped(?! (me|us|him|them)\b))(?! ((behind|short|asleep|through|apart|up|out|away)|(the |a )?(breakers?|gfc?is?|circuit))\b)|fell (off|from|down|into|through) ((a|an|the|my|his|her|their|that|this|some)|(ladder|scaffold\w*|roof|deck|trench|hole|stairs?|steps|platform|lift|truck|forms?|edge|wall|beam|floor|opening|skylight)s?)|fell \d+ ?(feet|foot|ft)|(slipped|tripped) (on|off|and|over|into|down)|(took|had) a (bad |hard )?fall|(got|gets|getting) (hurt|struck|cut( (on|by|with|from|off) ((a|an|the|my|his|her|their|that|this|some) )?((piece of|pieces of|sharp|flying|falling|hot|rusty|broken|loose|metal|steel) )?((rebar|saw|blade|grinder|knife|razor|box ?cutter|cutter|sheet ?metal|metal|tin|flashing|glass|wire|steel|pipe|nail|screw|edge|stud|debris|chisel|trowel|shears|snips|banding|strap)s?|(hand|finger|thumb|arm|leg|head|face|foot|feet|toe|knee|wrist|ankle|eye|lip|nose|rib|back|shoulder|neck|shin|chest|hip|elbow|palm|knuckle)s?)|( (pretty|real|really|so))? bad(ly)?| deep| open| to the bone)|burn(ed|t)? (on|by|with|from) ((a|an|the|my|his|her|their|that|this|some) )?((piece of|pieces of|sharp|flying|falling|hot|rusty|broken|loose|metal|steel) )?((torch|tar|exhaust|muffler|pipe|concrete|cement|lime|chemical|acid|steam|grease|asphalt|blacktop|fire|flame|welder|welding|slag|spark|sun|heater|salamander|kettle|wire|power line)s?|(hand|finger|thumb|arm|leg|head|face|foot|feet|toe|knee|wrist|ankle|eye|lip|nose|rib|back|shoulder|neck|shin|chest|hip|elbow|palm|knuckle)s?)|hit (by|in|on|with) ((a|an|the|my|his|her|their|that|this|some) )?((piece of|pieces of|sharp|flying|falling|hot|rusty|broken|loose|metal|steel) )?((rebar|pipe|beam|board|plank|2x4|block|brick|bucket|hammer|tool|form|chunk|rock|stone|concrete|slab|lumber|pallet|chain|cable|door|gate|load|bundle|bag|debris|forklift|truck|excavator|backhoe|bobcat|skid ?steer|loader|machine|crane|hook|boom|car|trailer|ladder|scaffold\w*|steel|metal|wrench|bar|sledge\w*|jackhammer|shovel|stud)s?|(hand|finger|thumb|arm|leg|head|face|foot|feet|toe|knee|wrist|ankle|eye|lip|nose|rib|back|shoulder|neck|shin|chest|hip|elbow|palm|knuckle)s?)|(smashed|crushed|pinned) (by|under|between|in) ((a|an|the|my|his|her|their|that|this|some) )?((piece of|pieces of|sharp|flying|falling|hot|rusty|broken|loose|metal|steel) )?((rebar|pipe|beam|board|plank|2x4|block|brick|bucket|hammer|tool|form|chunk|rock|stone|concrete|slab|lumber|pallet|chain|cable|door|gate|load|bundle|bag|debris|forklift|truck|excavator|backhoe|bobcat|skid ?steer|loader|machine|crane|hook|boom|car|trailer|ladder|scaffold\w*|steel|metal|wrench|bar|sledge\w*|jackhammer|shovel|stud)s?|(hand|finger|thumb|arm|leg|head|face|foot|feet|toe|knee|wrist|ankle|eye|lip|nose|rib|back|shoulder|neck|shin|chest|hip|elbow|palm|knuckle)s?|walls?|forms?|rollers?|wheels?|tracks?))|(fell|dropped|landed|came down) on (my|his|her|their|\w+'s) (hand|finger|thumb|arm|leg|head|face|foot|feet|toe|knee|wrist|ankle|eye|lip|nose|rib|back|shoulder|neck|shin|chest|hip|elbow|palm|knuckle)s?|(something|stuff|(rebar|pipe|beam|board|plank|2x4|block|brick|bucket|hammer|tool|form|chunk|rock|stone|concrete|slab|lumber|pallet|chain|cable|door|gate|load|bundle|bag|debris|forklift|truck|excavator|backhoe|bobcat|skid ?steer|loader|machine|crane|hook|boom|car|trailer|ladder|scaffold\w*|steel|metal|wrench|bar|sledge\w*|jackhammer|shovel|stud)s?) (fell|dropped|landed|came down) on (me|him|her|them|us|(?!(the|a|an|it|its|top|time|site|floor|ground|deck|slab|schedule|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b)\w+)|(cut|burn(ed|t)?|hit|smashed|crushed|broke|twisted|banged) (my|his|her|their) (hand|finger|thumb|arm|leg|head|face|foot|toe|knee|wrist|ankle|eye|lip|nose|rib)s?|(cut|burn(ed|t)?) (myself|himself|herself|themselves)|(cut|gash|burn)s? on (my|his|her|their)|(concrete|cement|chemical|lime) burns?)\b|(^|[^\p{L}])(lastim|herid|me ca[ií]|se cay[oó]|ambulancia|hospital|primeros auxilios|me torc[ií]|quemadura)/iu },
-  { id: 'ot',      label: 'OT directed',   re: /\b(told (me|us)|made (me|us)|had to stay|kept (me|us)|mandatory|required us|no choice|stay(ed)? (late|till|until))\b|(^|[^\p{L}])(nos obligaron|me obligaron|quedarnos|quedarme|nos hicieron quedar|me hicieron quedar|obligatori)/iu },
-  { id: 'offbook', label: 'Off the clock', re: /\b(off the (clock|books)|not on the ticket|didn'?t (write|put) (it|me) down|unpaid|cash)\b|(^|[^\p{L}])(efectivo|por fuera|no me pagaron|no nos pagaron|sin pago|no (me|nos|lo) (apuntaron|anotaron))/iu },
-  { id: 'safety',  label: 'Safety',        re: /\b(no (water|harness|rails?|mask|shoring|trench box|fall protection)|unsafe|missing (guard ?rails?|rails?|toe ?boards?|harness(es)?|hole covers?|covers?|barricades?|shoring|trench box|fall protection|tie[- ]?offs?)|(harness(es)?|rails?|covers?|barricades?|shoring|trench box|toe ?boards?) (was |were |is |are )?missing|ppe|guard( ?rails?)?|osha|near miss|exposed(?! aggregate)|fumes)\b|(^|[^\p{L}])(sin arn[eé]s|insegur|sin agua|sin barandal|sin casco|sin mascarilla|casi accidente|vapores)/iu },
-  { id: 'treat',   label: 'Treatment',     re: /\b(yell(ed|ing|s)?|scream\w*|slurs?|harass\w*|threat\w*|discriminat\w*|singled out|wrote me up|racis[mt]\w*|retaliat\w*)\b|(^|[^\p{L}])(grit[aeoáéó]|amenaz|acoso|acos[aó]|insult|discrimin|represali|racist)/iu },
+  { id: 'injury',  label: 'Injury',        re: /\b(hurts?|injur\w*|hospital|ambulance|first aid|(strain|sprain)(ed|s)?|back went|stitches|passed out|heat (stroke|exhaustion)|(i|he|she|we|they|someone|somebody|guy|worker|laborer|apprentice|foreman|operator|co-?worker|partner|buddy) (fell|tripped|slipped(?! (me|us|him|them)\b))(?! ((behind|short|asleep|through|apart|up|out|away)|(the |a )?(breakers?|gfc?is?|circuit))\b)|fell (off|from|down|into|through) ((a|an|the|my|his|her|their|that|this|some)|(ladder|scaffold\w*|roof|deck|trench|hole|stairs?|steps|platform|lift|truck|forms?|edge|wall|beam|floor|opening|skylight)s?)|fell \d+ ?(feet|foot|ft)|(slipped|tripped) (on|off|and|over|into|down)|(took|had) a (bad |hard )?fall|(got|gets|getting) (hurt|struck|cut( (on|by|with|from|off) ((a|an|the|my|his|her|their|that|this|some) )?((piece of|pieces of|sharp|flying|falling|hot|rusty|broken|loose|metal|steel) )?((rebar|saw|blade|grinder|knife|razor|box ?cutter|cutter|sheet ?metal|metal|tin|flashing|glass|wire|steel|pipe|nail|screw|edge|stud|debris|chisel|trowel|shears|snips|banding|strap)s?|(hand|finger|thumb|arm|leg|head|face|foot|feet|toe|knee|wrist|ankle|eye|lip|nose|rib|back|shoulder|neck|shin|chest|hip|elbow|palm|knuckle)s?)|( (pretty|real|really|so))? bad(ly)?| deep| open| to the bone)|burn(ed|t)? (on|by|with|from) ((a|an|the|my|his|her|their|that|this|some) )?((piece of|pieces of|sharp|flying|falling|hot|rusty|broken|loose|metal|steel) )?((torch|tar|exhaust|muffler|pipe|concrete|cement|lime|chemical|acid|steam|grease|asphalt|blacktop|fire|flame|welder|welding|slag|spark|sun|heater|salamander|kettle|wire|power line)s?|(hand|finger|thumb|arm|leg|head|face|foot|feet|toe|knee|wrist|ankle|eye|lip|nose|rib|back|shoulder|neck|shin|chest|hip|elbow|palm|knuckle)s?)|hit (by|in|on|with) ((a|an|the|my|his|her|their|that|this|some) )?((piece of|pieces of|sharp|flying|falling|hot|rusty|broken|loose|metal|steel) )?((rebar|pipe|beam|board|plank|2x4|block|brick|bucket|hammer|tool|form|chunk|rock|stone|concrete|slab|lumber|pallet|chain|cable|door|gate|load|bundle|bag|debris|forklift|truck|excavator|backhoe|bobcat|skid ?steer|loader|machine|crane|hook|boom|car|trailer|ladder|scaffold\w*|steel|metal|wrench|bar|sledge\w*|jackhammer|shovel|stud)s?|(hand|finger|thumb|arm|leg|head|face|foot|feet|toe|knee|wrist|ankle|eye|lip|nose|rib|back|shoulder|neck|shin|chest|hip|elbow|palm|knuckle)s?)|(smashed|crushed|pinned) (by|under|between|in) ((a|an|the|my|his|her|their|that|this|some) )?((piece of|pieces of|sharp|flying|falling|hot|rusty|broken|loose|metal|steel) )?((rebar|pipe|beam|board|plank|2x4|block|brick|bucket|hammer|tool|form|chunk|rock|stone|concrete|slab|lumber|pallet|chain|cable|door|gate|load|bundle|bag|debris|forklift|truck|excavator|backhoe|bobcat|skid ?steer|loader|machine|crane|hook|boom|car|trailer|ladder|scaffold\w*|steel|metal|wrench|bar|sledge\w*|jackhammer|shovel|stud)s?|(hand|finger|thumb|arm|leg|head|face|foot|feet|toe|knee|wrist|ankle|eye|lip|nose|rib|back|shoulder|neck|shin|chest|hip|elbow|palm|knuckle)s?|walls?|forms?|rollers?|wheels?|tracks?))|(fell|dropped|landed|came down) on (my|his|her|their|\w+'s) (hand|finger|thumb|arm|leg|head|face|foot|feet|toe|knee|wrist|ankle|eye|lip|nose|rib|back|shoulder|neck|shin|chest|hip|elbow|palm|knuckle)s?|(something|stuff|(rebar|pipe|beam|board|plank|2x4|block|brick|bucket|hammer|tool|form|chunk|rock|stone|concrete|slab|lumber|pallet|chain|cable|door|gate|load|bundle|bag|debris|forklift|truck|excavator|backhoe|bobcat|skid ?steer|loader|machine|crane|hook|boom|car|trailer|ladder|scaffold\w*|steel|metal|wrench|bar|sledge\w*|jackhammer|shovel|stud)s?) (fell|dropped|landed|came down) on (me|him|her|them|us|(?!(the|a|an|it|its|top|time|site|floor|ground|deck|slab|schedule|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b)\w+)|(cut|burn(ed|t)?|hit|smashed|crushed|broke|twisted|banged) (my|his|her|their) (hand|finger|thumb|arm|leg|head|face|foot|toe|knee|wrist|ankle|eye|lip|nose|rib)s?|(cut|burn(ed|t)?) (myself|himself|herself|themselves)|(cut|gash|burn)s? on (my|his|her|their)|(concrete|cement|chemical|lime) burns?)\b|(^|[^\p{L}])(lastim|herid|me ca[ií]|se cay[oó]|ambulancia|hospital|primeros auxilios|me torc[ií]|quemadura)|(^|[^\p{L}])((by[lł]|mia[lł]\p{L}*|mieli\p{L}*|mamy|zdarzy[lł] si[eę]|dosz[lł]o do|po|przy|o|zg[lł]osi\p{L}*|zg[lł]asza\p{L}*|raport\p{L}*|ci[eę][zż]ki|powa[zż]ny|gro[zź]ny|[sś]miertelny|tragiczny) wypad(ek|ku|kiem|ki|k[oó]w)(?!\p{L})(?! (drogow|samochodow|na (autostrad|highway|hajwej|tollway|drodze|i-?\d|\d)|w korku))|wypad(ek|ku|ki) (na|przy|w) (budow|prac|robo|site|sajc|job)|^wypad(ek|ku)(?!\p{L})(?! (nie|brak|zero|drogow|samochodow|na (autostrad|highway|hajwej|tollway|drodze|i-?\d|\d)|w korku))|wypad(ek|ku) (z|ze) (d[zź]wig|kopar|w[oó]zk|maszyn|udzia[lł]em|wysoko|rusztow|drabin|pi[lł]|bobcat|zwy[zż]k)|wypadkow(y|a|e|ego|ym)(?!\p{L})|uraz(u|y|em|ów|ow|ami)?(?!\p{L})|obra[zż]eni(a|ami|ach)(?!\p{L})|kontuzj\p{L}*|skalecz\p{L}*|pokalecz\p{L}*|porani\p{L}*|zrani\p{L}*|rann(y|ego|ych|emu|ym|i)(?!\p{L})(?! (ptasz|zmian|szycht|autobus|poci[aą]g|transport|dojazd|kurs))|ranna(?!\p{L})(?! (zmian|szycht|kaw|por|godz))|(rozci|przeci|zaci|przyci|rozbi|st[lł]uk|st[lł]uc|pot[lł]uk|pot[lł]uc|zmia[zż]d[zż]|przytrza[sś]?n|przygni[oe]t|przygniot|uderzy|waln|r[aą]bn|pierdoln|jebn|przypali|poparzy|oparzy|sparzy|przebi|z[lł]ama|skr[eę]c|pokalecz|skalecz|uszkodzi|zrani|porani|zwichn|wykr[eę]ci|przetr[aą]ci|uci[eęaą]|odci[eęaą]|p[eę]k[lł]|p[eę]kni[eę]t|pobit|wybi|przejecha|najecha|wci[aą]gn|wkr[eę]ci[lł]o|nadwyr[eę][zż]|naderwa|odmrozi|zdr[eę]twia|dr[eę]twiej)\p{L}* (si[eę] )?((sobie|mu|mi|jej|go|mnie|j[aą]|nam|nas|im|ich) )?(si[eę] )?(\p{L}+(em|ą|ami) )?((w|we|po|o|na|mi[eę]dzy|przez) )?(g[lł]ow(a|ę|e|y|ie|ą)|[lł]eb|[lł]ba|[lł]bie|nog(a|ę|e|i|ą|ami|ach)|nodze|r[eę]k(a|ę|e|i|ą|ami|ach|u)|r[eę]ce|palc(a|e|u|y|ami|ach|ów|ow)|palec|plec(y|ów|ow|ach|ami)|bark(u|i|iem)?|ok(a|u)|oczy|oczu|twarz(y)?|nos(a|ie)?|ucho|ucha|uszy|[zż]ebr(o|a|em|ach)|nadgarst(ek|ka|ku)|[lł]ok(ie[cć]|cia|ciu)|kr[eę]gos[lł]up(a|ie)?|krzy[zż](a|u)?|kark(u)?|szyj(a|ę|e|i)|szyi|biodr(o|a|ze)|kciuk(a|iem)?|paznok\p{L}*|d[lł]o[nń]|d[lł]oni|sk[oó]r(a|ę|y|ze)|brzuch(a|u)?|klatk(a|ę|i|ą) piersiow\p{L}*|obojczyk(a|u)?|ko[sś][cć]|ko[sś]ci|[lł]ydk(a|ę|i|ą)|udo|pi[eę]t(a|ę|y)|[sś]ci[eę]gn\p{L}*|mi[eę]sie[nń]|mi[eę][sś]ni(a|e)?)(?!\p{L})|(rozci|przeci|zaci|przyci|rozbi|st[lł]uk|st[lł]uc|pot[lł]uk|pot[lł]uc|zmia[zż]d[zż]|przytrza[sś]?n|przygni[oe]t|przygniot|uderzy|waln|r[aą]bn|pierdoln|jebn|przypali|poparzy|oparzy|sparzy|przebi|z[lł]ama|skr[eę]c|pokalecz|skalecz|uszkodzi|zrani|porani|zwichn|wykr[eę]ci|przetr[aą]ci|uci[eęaą]|odci[eęaą]|p[eę]k[lł]|p[eę]kni[eę]t|pobit|wybi|przejecha|najecha|wci[aą]gn|wkr[eę]ci[lł]o|nadwyr[eę][zż]|naderwa|odmrozi|zdr[eę]twia|dr[eę]twiej)\p{L}* (si[eę] (sobie|mu|mi|jej|go|mnie|j[aą]|nam|nas|im|ich)? ?|(sobie|mu|mi|jej|go|mnie|j[aą]|nam|nas|im|ich) (si[eę] )?)(\p{L}+(em|ą|ami) )?((w|we|po|o|na|mi[eę]dzy|przez) )?(oko|kolan(o|a|ie|em)|stop(a|ę|e|y|ą|ie)|kostk(a|ę|e|i|ą)|kostce|rami(ę|e|enia|eniu|ona))(?!\p{L})|(skr[eę]ci[lł](em|am|a|e[sś]|a[sś])?|skr[eę]con\p{L}*|zwichn\p{L}*|wykr[eę]ci[lł](em|am|a)?|st[lł]uk[lł]\p{L}*|st[lł]uc\p{L}*|pot[lł]uk[lł]\p{L}*|z[lł]ama[lł](em|am|a)?|z[lł]aman\p{L}*|nadwyr[eę][zż]\p{L}*|naderwa\p{L}*|zmia[zż]d[zż]\p{L}*|przygni[oe]t\p{L}*|przygniot\p{L}*|przytrza[sś]?n\p{L}*|poparzy\p{L}*|oparzy\p{L}*|skalecz\p{L}*|pokalecz\p{L}*|zrani\p{L}*|bol(i|[aą]|a[lł]\p{L}*|e[cć])|b[oó]l(u|e|em)?|spuch\p{L}*)(?!\p{L}) (si[eę] )?((sobie|mu|mi|jej|go|mnie|j[aą]|nam|nas|im|ich) )?(si[eę] )?(\p{L}+(em|ą|ami) )?((w|we|po|o|na|mi[eę]dzy|przez) )?(oko|kolan(o|a|ie|em)|stop(a|ę|e|y|ą|ie)|kostk(a|ę|e|i|ą)|kostce|rami(ę|e|enia|eniu|ona))(?!\p{L})|(dosta|pry[sś]n|chlapn|chlusn|gw[oó][zź]d\p{L}* (wbi|wszed|wesz[lł]|przebi|przeszed|utkwi))\p{L}* (si[eę] )?((sobie|mu|mi|jej|go|mnie|j[aą]|nam|nas|im|ich) )?(si[eę] )?(\p{L}+ ){0,2}(w|we|przez) ((g[lł]ow(a|ę|e|y|ie|ą)|[lł]eb|[lł]ba|[lł]bie|nog(a|ę|e|i|ą|ami|ach)|nodze|r[eę]k(a|ę|e|i|ą|ami|ach|u)|palc(a|e|u|y|ami|ach|ów|ow)|palec|plec(y|ów|ow|ach|ami)|bark(u|i|iem)?|ok(a|u)|oczy|oczu|twarz(y)?|nos(a|ie)?|ucho|ucha|uszy|[zż]ebr(o|a|em|ach)|nadgarst(ek|ka|ku)|[lł]ok(ie[cć]|cia|ciu)|kr[eę]gos[lł]up(a|ie)?|krzy[zż](a|u)?|kark(u)?|szyj(a|ę|e|i)|szyi|biodr(o|a|ze)|kciuk(a|iem)?|paznok\p{L}*|d[lł]o[nń]|d[lł]oni|sk[oó]r(a|ę|y|ze)|brzuch(a|u)?|klatk(a|ę|i|ą) piersiow\p{L}*|obojczyk(a|u)?|[lł]ydk(a|ę|i|ą)|udo|pi[eę]t(a|ę|y)|[sś]ci[eę]gn\p{L}*|mi[eę]sie[nń]|mi[eę][sś]ni(a|e)?)(?!\p{L})|(oko|kolan(o|a|ie|em)|stop(a|ę|e|y|ą|ie)|kostk(a|ę|e|i|ą)|kostce|rami(ę|e|enia|eniu|ona))(?!\p{L}))|(uderzy|waln|trafi|pierdoln|jebn|wbi)\p{L}* (si[eę] )?((sobie|mu|mi|jej|go|mnie|j[aą]|nam|nas|im|ich) )?(si[eę] )?(\p{L}+ ){0,2}(w|we|przez) (g[lł]ow(a|ę|e|y|ie|ą)|[lł]eb|[lł]ba|[lł]bie|nog(a|ę|e|i|ą|ami|ach)|nodze|r[eę]k(a|ę|e|i|ą|ami|ach|u)|palc(a|e|u|y|ami|ach|ów|ow)|palec|plec(y|ów|ow|ach|ami)|bark(u|i|iem)?|ok(a|u)|oczy|oczu|twarz(y)?|nos(a|ie)?|ucho|ucha|uszy|[zż]ebr(o|a|em|ach)|nadgarst(ek|ka|ku)|[lł]ok(ie[cć]|cia|ciu)|kr[eę]gos[lł]up(a|ie)?|krzy[zż](a|u)?|kark(u)?|szyj(a|ę|e|i)|szyi|biodr(o|a|ze)|kciuk(a|iem)?|paznok\p{L}*|d[lł]o[nń]|d[lł]oni|sk[oó]r(a|ę|y|ze)|brzuch(a|u)?|klatk(a|ę|i|ą) piersiow\p{L}*|obojczyk(a|u)?|[lł]ydk(a|ę|i|ą)|udo|pi[eę]t(a|ę|y)|[sś]ci[eę]gn\p{L}*|mi[eę]sie[nń]|mi[eę][sś]ni(a|e)?)(?!\p{L})|(uderzy|waln|trafi|pierdoln|jebn|wbi)\p{L}* (si[eę] (sobie|mu|mi|jej|go|mnie|j[aą]|nam|nas|im|ich)? ?|(sobie|mu|mi|jej|go|mnie|j[aą]|nam|nas|im|ich) (si[eę] )?)(\p{L}+ ){0,2}(w|we|przez) ((oko|kolan(o|a|ie|em)|stop(a|ę|e|y|ą|ie)|kostk(a|ę|e|i|ą)|kostce|rami(ę|e|enia|eniu|ona))(?!\p{L})|r[eę]ce(?!\p{L}))|(uderzy|trafi|potr[aą]ci|zahaczy|przejecha|najecha|przygni[oó]t)\p{L}* (mnie|go|j[aą]|nas|ich) (\p{L}+(em|ą|ami)|(co[sś]|belk\p{L}*|rur\p{L}*|ceg[lł]\p{L}*|bloczek|bloczk\p{L}*|pustak\p{L}*|desk\p{L}*|kawa[lł]\p{L}*|kamie\p{L}*|wiadr\p{L}*|m[lł]ot\p{L}*|narz[eę]dzi\p{L}*|szalun\p{L}*|p[lł]yt\p{L}*|pr[eę]t\p{L}*|zbrojeni\p{L}*|palet\p{L}*|worek|worki|blach\p{L}*|klucz\p{L}*|drabin\p{L}*|ci[eę][zż]ar\p{L}*|[lł]adun\p{L}*|kraw[eę][zż]nik\p{L}*|kostk\p{L}*)|w[oó]zek|d[zź]wig\p{L}*|kopark\p{L}*|bobcat\p{L}*|auto|samoch[oó]d|ci[eę][zż]ar[oó]wk\p{L}*|[lł]y[zż]k\p{L}*)(?!\p{L})|(uderzy|potr[aą]ci|zahaczy|przejecha|najecha|przygni[oó]t)\p{L}* (koleg|ch[lł]opak|robotnik|pracownik|operator|cz[lł]owiek|brygadzist|pomocnik|praktykant)\p{L}*|nadzia\p{L}* si[eę] na|si[eę] nadzia\p{L}* na|odmro[zż]eni\p{L}*|odmro[zż]on\p{L}*|ciemno przed oczami|zaci[aą][lł](em|am) si[eę]|zaci\p{L}* si[eę] (no[zż]em|nozem|no[zż]ykiem|ostrzem|pi[lł]ą|pilą|blachą|szk[lł]em|tapeciak\p{L}*|szlifierk[aą]|flex\p{L}*)|wypad\p{L}* (mu |mi |jej )(bark|staw\p{L}*)|krwawi\p{L}*|krwotok\p{L}*|(lecia|leci|ciek|pola|polecia|tryska|la[lł]a si[eę]|leje si[eę]|sika|sikn)\p{L}* (mu |mi |jej |im )?krew|krew (mu |mi |jej )?(lecia|leci|ciek|pola|polecia|tryska|si[eę] la|sika)|przygni(o|e)t\p{L}* (go|mnie|j[aą]|ich|nas)(?!\p{L})|zasypa\p{L}* (go|mnie|j[aą]|ich|nas)(?!\p{L})|(u|po)gryz\p{L}* (mnie|go|j[aą])(?!\p{L})|(g[lł]ow(a|ę|e|y|ie|ą)|[lł]eb|[lł]ba|[lł]bie|nog(a|ę|e|i|ą|ami|ach)|nodze|r[eę]k(a|ę|e|i|ą|ami|ach|u)|r[eę]ce|palc(a|e|u|y|ami|ach|ów|ow)|palec|plec(y|ów|ow|ach|ami)|bark(u|i|iem)?|ok(a|u)|oczy|oczu|twarz(y)?|nos(a|ie)?|ucho|ucha|uszy|[zż]ebr(o|a|em|ach)|nadgarst(ek|ka|ku)|[lł]ok(ie[cć]|cia|ciu)|kr[eę]gos[lł]up(a|ie)?|krzy[zż](a|u)?|kark(u)?|szyj(a|ę|e|i)|szyi|biodr(o|a|ze)|kciuk(a|iem)?|paznok\p{L}*|d[lł]o[nń]|d[lł]oni|sk[oó]r(a|ę|y|ze)|brzuch(a|u)?|klatk(a|ę|i|ą) piersiow\p{L}*|obojczyk(a|u)?|ko[sś][cć]|ko[sś]ci|[lł]ydk(a|ę|i|ą)|udo|pi[eę]t(a|ę|y)|[sś]ci[eę]gn\p{L}*|mi[eę]sie[nń]|mi[eę][sś]ni(a|e)?)(?!\p{L}) (mu |mi |jej |mam |ma |mnie |go |j[aą] )?(z[lł]aman|p[eę]kni[eę]t|zwichni[eę]t|rozci[eę]t|spuchni[eę]t|spuch(n|[lł])|pobit|krwawi|sin(y|a|e)(?!\p{L})|boli|bol[aą]|bola[lł]|zdr[eę]twia|dr[eę]twiej)|(oko|kolan(o|a|ie|em)|stop(a|ę|e|y|ą|ie)|kostk(a|ę|e|i|ą)|kostce|rami(ę|e|enia|eniu|ona))(?!\p{L}) (mu |mi |jej |mam |ma |mnie |go |j[aą] )?(z[lł]aman|zwichni[eę]t|spuchni[eę]t|spuch(n|[lł])|boli|bol[aą]|bola[lł])|(bol(i|[aą]|a[lł]\p{L}*|e[cć]|e[sś]n\p{L}*)|b[oó]l(u|e|em|ach)?)(?!\p{L}) (\p{L}+ )?(g[lł]ow(a|ę|e|y|ie|ą)|[lł]eb|[lł]ba|[lł]bie|nog(a|ę|e|i|ą|ami|ach)|nodze|r[eę]k(a|ę|e|i|ą|ami|ach|u)|r[eę]ce|palc(a|e|u|y|ami|ach|ów|ow)|palec|plec(y|ów|ow|ach|ami)|bark(u|i|iem)?|ok(a|u)|oczy|oczu|twarz(y)?|nos(a|ie)?|ucho|ucha|uszy|[zż]ebr(o|a|em|ach)|nadgarst(ek|ka|ku)|[lł]ok(ie[cć]|cia|ciu)|kr[eę]gos[lł]up(a|ie)?|krzy[zż](a|u)?|kark(u)?|szyj(a|ę|e|i)|szyi|biodr(o|a|ze)|kciuk(a|iem)?|paznok\p{L}*|d[lł]o[nń]|d[lł]oni|sk[oó]r(a|ę|y|ze)|brzuch(a|u)?|klatk(a|ę|i|ą) piersiow\p{L}*|obojczyk(a|u)?|ko[sś][cć]|ko[sś]ci|[lł]ydk(a|ę|i|ą)|udo|pi[eę]t(a|ę|y)|[sś]ci[eę]gn\p{L}*|mi[eę]sie[nń]|mi[eę][sś]ni(a|e)?|oko|kolan(o|a|ie|em)|stop(a|ę|e|y|ą|ie)|kostk(a|ę|e|i|ą)|kostce|rami(ę|e|enia|eniu|ona))(?!\p{L})|(r[eę]k\p{L}*|nog\p{L}*|nodze|palc\p{L}*|palec|nadgarst\p{L}*|stop[aęy]|kostk[aęi]) (\p{L}+ )?w gipsie|gips\p{L}* na (r[eę]ce|r[eę]k\p{L}*|nodze|nog\p{L}*|nadgarst\p{L}*|palc\p{L}*|stop\p{L}*)|(strzeli|strzyk|strzykn|chwyci|z[lł]apa|zablokowa|wysiad|rw)\p{L}* (mi |mnie |go |mu |jej |j[aą] )?(\p{L}+ )?(w |we )?(krzy[zż]\p{L}*|plec\p{L}*|kr[eę]gos[lł]up\p{L}*|korzon\p{L}*|l[eę]d[zź]wi\p{L}*|kark\p{L}*)|(krzy[zż]|plecy|kr[eę]gos[lł]up|korzonki?) (mi |mu |jej )?(wysiad|siad[lł]|strzeli|zablokowa|nawali|wysiad[lł])|zwichn\p{L}*|naderwa[lł](em|am|a)?(?!\p{L})|(naderwa|nadwyr[eę][zż]|zerwa)\p{L}* (sobie |mu |mi |jej )?(\p{L}+ )?(mi[eę][sś]\p{L}*|[sś]ci[eę]gn\p{L}*|wi[eę]zad\p{L}*|achilles\p{L}*)|nadwyr[eę][zż]\p{L}*|przepuklin\p{L}*|siniak\p{L}*|pot[lł]uk[lł](em|am|e[sś]|a[sś])? si[eę]|(nadepn|stan[aą]|stan[eę]|wszed|wesz)\p{L}* na gw[oó][zź]d|wpad\p{L}* (mi |mu |jej )?(\p{L}+ )?do (oka|oczu)|zrobi\p{L}* (sobie |mu |jej )krzywd|spad(ł|l)(em|am|e[sś]|a[sś]|i[sś]my|y[sś]my)(?!\p{L})|spad(ł|l|li)(?!\p{L}) (z|ze|do|przez) (wysoko[sś]ci|rusztowa\p{L}*|drabin\p{L}*|dach\p{L}*|strop\p{L}*|schod\p{L}*|platform\p{L}*|podno[sś]nik\p{L}*|zwy[zż]k\p{L}*|wykop\p{L}*|row(u|y)|dziur\p{L}*|otw[oó]r\p{L}*|otwor\p{L}*|szalun\p{L}*|[sś]cian\p{L}*|belk\p{L}*|ci[eę][zż]ar[oó]wk\p{L}*|auta|samochodu|paki|trak\p{L}*|truck\p{L}*|pomost\p{L}*|kosz(a|u)|kontener\p{L}*|szyb(u)?|pi[eę]tr(a|ze)|deck\p{L}*|\d+ ?(st[oó]p|stopy|ft|feet|metr\p{L}*))|spad(ł|l|[lł]a|[lł]o|[lł]y|li)(?!\p{L}) ((mu|mi|jej|im|nam) (\p{L}+ )?)?na (g[lł]ow(a|ę|e|y|ie|ą)|[lł]eb|[lł]ba|[lł]bie|nog(a|ę|e|i|ą|ami|ach)|nodze|r[eę]k(a|ę|e|i|ą|ami|ach|u)|r[eę]ce|palc(a|e|u|y|ami|ach|ów|ow)|palec|plec(y|ów|ow|ach|ami)|bark(u|i|iem)?|ok(a|u)|oczy|oczu|twarz(y)?|nos(a|ie)?|ucho|ucha|uszy|[zż]ebr(o|a|em|ach)|nadgarst(ek|ka|ku)|[lł]ok(ie[cć]|cia|ciu)|kr[eę]gos[lł]up(a|ie)?|krzy[zż](a|u)?|kark(u)?|szyj(a|ę|e|i)|szyi|biodr(o|a|ze)|kciuk(a|iem)?|paznok\p{L}*|d[lł]o[nń]|d[lł]oni|sk[oó]r(a|ę|y|ze)|brzuch(a|u)?|klatk(a|ę|i|ą) piersiow\p{L}*|obojczyk(a|u)?|ko[sś][cć]|ko[sś]ci|[lł]ydk(a|ę|i|ą)|udo|pi[eę]t(a|ę|y)|[sś]ci[eę]gn\p{L}*|mi[eę]sie[nń]|mi[eę][sś]ni(a|e)?)(?!\p{L})|spad(ł|l|[lł]a|[lł]o|[lł]y|li)(?!\p{L}) (mu|mi|jej|im|nam) (\p{L}+ )?na (oko|kolan(o|a|ie|em)|stop(a|ę|e|y|ą|ie)|kostk(a|ę|e|i|ą)|kostce|rami(ę|e|enia|eniu|ona))(?!\p{L})|spad(ł|l|[lł]a|[lł]o|[lł]y|li)(?!\p{L}) na (mnie|niego|ni[aą]|nich|nas) (co[sś]|belk\p{L}*|rur\p{L}*|ceg[lł]\p{L}*|bloczek|bloczk\p{L}*|pustak\p{L}*|desk\p{L}*|kawa[lł]\p{L}*|kamie\p{L}*|wiadr\p{L}*|m[lł]ot\p{L}*|narz[eę]dzi\p{L}*|szalun\p{L}*|p[lł]yt\p{L}*|pr[eę]t\p{L}*|zbrojeni\p{L}*|palet\p{L}*|worek|worki|blach\p{L}*|klucz\p{L}*|drabin\p{L}*|ci[eę][zż]ar\p{L}*|[lł]adun\p{L}*|kraw[eę][zż]nik\p{L}*|kostk\p{L}*)|(co[sś]|belk\p{L}*|rur\p{L}*|ceg[lł]\p{L}*|bloczek|bloczk\p{L}*|pustak\p{L}*|desk\p{L}*|kawa[lł]\p{L}*|kamie\p{L}*|wiadr\p{L}*|m[lł]ot\p{L}*|narz[eę]dzi\p{L}*|szalun\p{L}*|p[lł]yt\p{L}*|pr[eę]t\p{L}*|zbrojeni\p{L}*|palet\p{L}*|worek|worki|blach\p{L}*|klucz\p{L}*|drabin\p{L}*|ci[eę][zż]ar\p{L}*|[lł]adun\p{L}*|kraw[eę][zż]nik\p{L}*|kostk\p{L}*) spad(ł|l|[lł]a|[lł]o|[lł]y|li)(?!\p{L}) na (mnie|niego|ni[aą]|nich|nas)(?!\p{L})|upad(ł|l)(em|am|e[sś]|i|i[sś]my)?(?!\p{L})(?! (nam |mi )?(plan|projekt|pomys[lł]|temat|interes|biznes|kontrakt|przetarg))|upad[lł]a (na|ze?|do|przez|i (si[eę]|z[lł]ama|uderzy|st[lł]u|pot[lł]u))(?!\p{L})|(mia[lł]\p{L}*|by[lł]|po|zalicz\p{L}*) upad(ek|ku|kiem)(?!\p{L})(?! (firm|sp[oó][lł]k|kontraktor|projekt|inwestor|bank|dewelop|podwykonawc))|(przewr[oó]ci|wywr[oó]ci)(ł|l)(em|am|e[sś]|i|i[sś]my)? si[eę](?! (rusztow|drabin|d[zź]wig|podno|zwy[zż]|kopar|maszyn|[sś]cian|w[oó]z|auto|samoch|ci[eę][zż]ar|wywrot|palet|stos|kontener|wiadr|beton|ta[cć]zk|generator|agregat|system|p[lł]ot|s[lł]up|znak|pacho|barier|ogrodz|tablic|kibel|toi|toalet|panel|szalun|rur|beczk|silos|skrzyn|stojak|lamp|maszt|telefon|komputer|tablet|apk|aplikac|program|serwer|internet|skaner|drukark|ajfon|iphone|net))|si[eę] (przewr|wywr)[oó]ci(ł|l)(em|am)(?!\p{L})|(wywali|wyjeba|wypierdoli)(ł|l)(em|am|e[sś]|i|i[sś]my)? si[eę](?! (rusztow|drabin|d[zź]wig|podno|zwy[zż]|kopar|maszyn|[sś]cian|w[oó]z|auto|samoch|ci[eę][zż]ar|wywrot|palet|stos|kontener|wiadr|beton|ta[cć]zk|generator|agregat|system|p[lł]ot|s[lł]up|znak|pacho|barier|ogrodz|tablic|kibel|toi|toalet|panel|szalun|rur|beczk|silos|skrzyn|stojak|lamp|maszt|telefon|komputer|tablet|apk|aplikac|program|serwer|internet|skaner|drukark|ajfon|iphone|net))|po[sś]li[zź]g?n[aąęe]|potkn(ą|a|ę|e)(ł|l)|zemdl(a|e|o)\p{L}*|zas[lł]ab(ł|l|[lł]a|[lł]o|[lł]y|li|[lł]em|[lł]am)?(?!\p{L})|zas[lł]abni\p{L}*|straci\p{L}* przytomno\p{L}*|nieprzytomn\p{L}*|bez przytomno\p{L}*|udar(u)? (cieplny|cieplnego|s[lł]oneczn\p{L}*)|dosta\p{L}* udaru|wyczerpani\p{L}* cieplne\p{L}*|pora[zż]eni\p{L}* s[lł]oneczn|odwodni\p{L}*|zawrot\p{L}* g[lł]owy|zrobi\p{L}* (mu |mi |jej |im )?si[eę] (s[lł]abo|niedobrze)|(s[lł]abo|niedobrze) (mu |mi |jej |im )?si[eę] zrobi|wymiotowa\p{L}*|zwymiotowa\p{L}*|przegrza(ł|l)(em|am|i|i[sś]my)? si[eę](?! (silnik|kompres|agregat|generator|maszyn|pi[lł]|szlifier|motor))|pora[zż]\p{L}* pr[aą]d\p{L}*|pr[aą]d (\p{L}+ )?(kopn|porazi|pora[zż]|waln|trzepn|jebn)|(kopn|trzepn|pierdoln|jebn)\p{L}* (go |mnie |j[aą] |nas )?pr[aą]d|zatru(ci|[lł]|l|li|t)\p{L}*(?!\p{L})(?! pokarm)|zaczadzi\p{L}*|oparzeni\p{L}*|oparzy\p{L}*|oparzon\p{L}*|poparzy\p{L}*|poparzeni\p{L}*|poparzon\p{L}*|sparzy\p{L}*|u[zż][aą]dli\p{L}*|karetk\p{L}*|ambulans\p{L}*|pogotowi(e|a)(?!\p{L})(?! (gazow|energet|techniczn|wodoci|ciep[lł]own|drogow|hydraul|elektr|kanaliz|wodn|d[zź]wig|budowl|awaryjn|komunal|zimow|dachow|[sś]lusar))|na pogotowiu|(zabra|odwie[zź]|zawie[zź]|przewie[zź]|odwi[oó]z|zawi[oó]z|przewi[oó]z|trafi|wyl[aą]dowa|le[zż])\p{L}* (go |j[aą] |mnie |nas |ich )?(do|w|na) szpital\p{L}*|(jest|by[lł]|by[lł]a|by[lł]em|by[lł]am|le[zż]y|siedzi) (\p{L}+ )?w szpitalu|(wr[oó]ci|wypu[sś]ci|wypisa)\p{L}* (\p{L}+ )?ze? szpital\p{L}*|hospitalizow\p{L}*|(zabra|odwie[zź]|zawie[zź]|pojecha|by[lł]|by[lł]a|jest|trafi)\p{L}* (go |j[aą] |mnie |nas )?(na|do) (urgent ?care|emergency|sor(ze|-ze)?(?!\p{L})|ostr\p{L}* dy[zż]ur\p{L}*|izb\p{L}* przyj[eę][cć])|urgent ?care|(dzwoni|zadzwoni|wezwa|wzywa)\p{L}* (\p{L}+ )?(na |po |do )?911|(udziel|potrzeb|wymaga|wezwa)\p{L}* (\p{L}+ )?pierwsz\p{L}* pomoc|opatrun\p{L}*|opatrzy\p{L}*|banda[zż]\p{L}*|zabanda[zż]\p{L}*|(na |zrobi\p{L}* |mia[lł]\p{L}* )prze[sś]wietleni\p{L}*|rentgen\p{L}*|(\d+|za[lł]o[zż]\p{L}*|zak[lł]ada\p{L}*|dosta\p{L}*|mia[lł]\p{L}*|kilka|par[eę]) szw(y|[oó]w)(?!\p{L})(?! (dylatac|spaw|technolog|robocz|kurczliw|przeciwskurcz|pozorn|do (zalania|wype[lł]nienia|ci[eę]cia|naci[eę]cia)))|zszy(li|[lł]|l|wali|wa[lł]|wa[cć]|[cć]|c)(?!\p{L})|kompensacj\p{L}*|worker'?s'? ?comp|workm[ae]n'?s'? ?comp)/iu },
+  { id: 'ot',      label: 'OT directed',   re: /\b(told (me|us)|made (me|us)|had to stay|kept (me|us)|mandatory|required us|no choice|stay(ed)? (late|till|until))\b|(^|[^\p{L}])(nos obligaron|me obligaron|quedarnos|quedarme|nos hicieron quedar|me hicieron quedar|obligatori)|(^|[^\p{L}])((kaza\p{L}*|ka[zż](e|[aą])(?!\p{L})|musi\p{L}*|zmusi\p{L}*|zmusza\p{L}*|nakaza\p{L}*|zarz[aą]dzi\p{L}*|wymaga\p{L}*|trzeba by[lł]o|trzeba b[eę]dzie) (\p{L}+ ){0,2}(zosta([cć]|[lł]\p{L}*|li|niemy|wa[cć])(?!\p{L})|nadgodzin\p{L}*|nadgodzi\p{L}*|overt\p{L}*|owert\p{L}*|po godzinach|(robi[cć]|pracowa[cć]) (d[lł]u[zż]ej|do (\d|p[oó][zź]n|nocy|wieczora|ciemn))|(siedzie[cć]|by[cć]) (d[lł]u[zż]ej|do (p[oó][zź]n|nocy|wieczora|ciemn))|(pracy|roboty|przyj[sś][cć]|przychodzi[cć]|przyje[zż]d[zż]a[cć]|przyjecha[cć]|wpa[sś][cć]|by[cć]|robi[cć]|pracowa[cć]|zosta[cć]|zostawa[cć]|wyj[sś][cć]|i[sś][cć]) (\p{L}+ )?(w|na) (sobot|niedziel|[sś]wi[eę]t|weekend))|(obowi[aą]zkow|obligatoryjn)\p{L}* (\p{L}+ )?(nadgodz|sobot|niedziel|weekend|overt|owert)|(nadgodzin|overtime|sobot|niedziel)\p{L}* (s[aą] |by[lł]y |b[eę]d[aą] |by[lł]a |jest )?(obowi[aą]zkow|obligatoryjn)|nie (by[lł]o|mieli\p{L}*|mia[lł]\p{L}*|mamy|mam|ma) wyboru|(nadgodzin|overtime|overtajm|sobot|niedziel)\p{L}* bez (pytania|zgody|uprzedzenia|wyboru)|jak nie zosta(n[eę]|niesz|niemy|niecie|n[aą])(?!\p{L})|nie (da[lł]o si[eę]|mo[zż]na by[lł]o|wolno by[lł]o|mog[lł]\p{L}*|mo[zż]na|da si[eę]) odm[oó]wi|zosta(li[sś]my|[lł]em|[lł]am|lem|lam|li|[lł]|l|wali\p{L}*|jemy|j[eę]|n[eę]|niemy|[cć])(?!\p{L}) (d[lł]u[zż]ej|po godz\p{L}*|do p[oó][zź]n\p{L}*|do nocy|do wieczora|do ciemn\p{L}*|do \d)|nie pu[sś]ci\p{L}* (nas |mnie |ludzi |nikogo |ekip\p{L}* |brygad\p{L}* )?do domu|trzyma(li|[lł]|l|j[aą]) (nas|mnie|ekip\p{L}*|brygad\p{L}*|ludzi) (do \d|d[lł]u[zż]ej|po godz)|przed[lł]u[zż]\p{L}* (nam |mi )?(dzie[nń]|zmian\p{L}*|szycht\p{L}*|dniówk\p{L}*))/iu },
+  { id: 'offbook', label: 'Off the clock', re: /\b(off the (clock|books)|not on the ticket|didn'?t (write|put) (it|me) down|unpaid|cash)\b|(^|[^\p{L}])(efectivo|por fuera|no me pagaron|no nos pagaron|sin pago|no (me|nos|lo) (apuntaron|anotaron))|(^|[^\p{L}])((robot\p{L}*|robi[cć]|robimy|robi[aą]|robi[lł]\p{L}*|pracuj\p{L}*|pracowa\p{L}*|zatrudni\p{L}*) na czarno|(p[lł]ac[aąeęi]\p{L}*|zap[lł]ac\p{L}*|zaplac\p{L}*|wyp[lł]at\p{L}*|wyplat\p{L}*|kas[aęyąe]|pieni\p{L}*|godzin\p{L}*|zarabia\p{L}*|zarobi\p{L}*) (\p{L}+ )?na czarno|na czarno (p[lł]ac|plac|zap[lł]ac|zaplac|wyp[lł]a|wypla)|(p[lł]ac[aąeęi]\p{L}*|zap[lł]ac\p{L}*|zaplac\p{L}*|wyp[lł]at\p{L}*|wyplat\p{L}*|kas[aęyąe]|pieni\p{L}*|got[oó]wk\p{L}*|robot\p{L}*|prac[aeęy]|pracuj\p{L}*|godzin\p{L}*|da(li|[lł]|l|j[aą])) (\p{L}+ ){0,2}pod sto[lł]em|(p[lł]ac[aą]|placa|p[lł]acili|placili|p[lł]aci|zap[lł]acili|zaplacili|zap[lł]aci[lł]|zaplacil|zap[lł]ac[aą]|zaplaca|wyp[lł]acili|wyplacili|wyp[lł]aci[lł]|wyplacil|wyp[lł]at\p{L}*|wyplat\p{L}*|zap[lł]at\p{L}*|zaplat\p{L}*|dosta(li[sś]my|[lł]em|[lł]am|lem|lam|jemy|j[eę]|niemy)|da(li|j[aą]|dz[aą])|kas[aęyąe]|pieni[aą]dze|reszt\p{L}*)(?!\p{L}) ([\p{L}\d$.]+ ){0,3}(got[oó]wk\p{L}*|w got[oó]wce|w gotowce|cash\p{L}*|ke[sś]z\p{L}*)|(got[oó]wk\p{L}*|cash\p{L}*|ke[sś]z\p{L}*) (\p{L}+ )?(do r[eę]ki|bez (czek|pask|odcink|podatk|stub))|(p[lł]ac[aąeęi]\p{L}*|zap[lł]ac\p{L}*|zaplac\p{L}*|wyp[lł]at\p{L}*|wyplat\p{L}*) (\p{L}+ )?(do r[eę]ki|bez (czek|pask|odcink|podatk|stub))|(kas[aęyąe]|pieni[aą]dze|got[oó]wk\p{L}*|wyp[lł]at\p{L}*|wyplat\p{L}*|reszt\p{L}*|wszystko) do r[eę]ki|(robi\p{L}*|robot\p{L}*|prac\p{L}*|pracuj\p{L}*) (\p{L}+ )?za (got[oó]wk|cash|ke[sś]z)|nie (zap[lł]acili|zaplacili|zap[lł]aci[lł]a?|zaplacila?|zap[lł]ac[aą]|zaplaca|wyp[lł]acili|wyplacili|wyp[lł]aci[lł]a?|wyplacila?|wyp[lł]ac[aą]|wyplaca)(?!\p{L})|nie (p[lł]ac|plac)\p{L}* (mi|nam|nic|za (nadgodz|sobot|niedziel|t[eęa] godzin|tych|te|czekan|dojazd|przyj[sś]ci|ca[lł]y|dzie[nń])|nadgodzin|tych godzin|wszystkiego|ca[lł]o[sś]ci)|nie (dosta|otrzyma)\p{L}* (\p{L}+ )?(zap[lł]at|zaplat|wyp[lł]at|wyplat|pieni[eę]dzy|pieniedzy|kas[yę]|pensj|czeku|czek(?!\p{L})|got[oó]wk|ani centa|centa|dolara|grosza)|bez (zap[lł]aty|zaplaty|wyp[lł]aty|wyplaty|pieni[eę]dzy|pieniedzy|kasy|wynagrodzenia|p[lł]acy|placy)(?!\p{L})|(robi[cć]|robimy|robi[lł]\p{L}*|robot(a|ę|y|ą)|prac(a|ę|y)|pracuj\p{L}*|pracowa\p{L}*|godzin\p{L}*|nadgodzin\p{L}*|sprz[aą]ta\p{L}*|zosta(li[sś]my|[lł]em|[lł]am|lem|lam|li|[lł]|l|[cć]|wa[cć]|jemy)|kaza\p{L}*|przyj[sś][cć]|przysz[lł]\p{L}*|przychodzi\p{L}*|czeka\p{L}*)(?!\p{L}) ([\p{L}\d]+ ){0,3}(za darmo|za friko|za free|na free|bezp[lł]atnie|bezplatnie|za frajer|za nic|gratis)|(sobot|niedziel)\p{L}* (\p{L}+ )?(za darmo|za friko|za free|na free|bezp[lł]atnie|bezplatnie|za frajer|za nic|gratis)|darmow\p{L}* (godzin|nadgodzin|prac|robot|sobot)|(niezap[lł]acon|niezaplacon|nieop[lł]acon|nieoplacon|niep[lł]atn|nieplatn|bezp[lł]atn|bezplatn)\p{L}* (\p{L}+ )?(godzin|nadgodzin|prac|robot|sobot|niedziel|dzie[nń]|dni|czas)|(godzin|nadgodzin)\p{L}* (\p{L}+ )?(niezap[lł]acon|niezaplacon|nieop[lł]acon|nieoplacon|niep[lł]atn|nieplatn|bezp[lł]atn|bezplatn|nie ?zap[lł]acon|nie ?zaplacon)|zalega\p{L}* (\p{L}+ )?(z |ze )?(wyp[lł]at|wyplat|pensj|zap[lł]at|zaplat|pieni|kas)|czek(?!a)\p{L}* (si[eę] )?(odbi|bez pokryci|nie przesz|wr[oó]ci)|odbit\p{L}* czek|(p[lł]ac\p{L}*|licz[aąy]\p{L}*|wpisa\p{L}*|wpisuj\p{L}*|zapisa\p{L}*|zapisuj\p{L}*|policzy\p{L}*|zaliczy\p{L}*|na ti[ck]{1,2}e[tc]\p{L}*|na tykiec\p{L}*|na karcie|na li[sś]cie|na czeku|na pasku) (nam |mi )?(tylko|jedynie) (za )?\d+([.,]\d+)? ?(godz\p{L}*|h)?(?!\p{L}),? (a |chocia[zż] |cho[cć] |mimo [zż]e |mimo ze |zamiast )?(\p{L}+ )?(robi|pracuj|pracowa|by[lł]o \d|\d)|(wpisa|zapisa|policzy|zaliczy|p[lł]ac|licz|zap[lł]aci|zaplaci|daj|dali)\p{L}* (nam |mi )?\d+([.,]\d+)? ?(godz\p{L}*|h)(?!\p{L}) zamiast \d|(zmieni|przerobi|skre[sś]li|wymaza|zmniejszy|obni[zż]y|obci[aą]|obci[eę]|uci[aą]|uci[eę])\p{L}* (mi |nam )?(\p{L}+ )?godzin\p{L}* (na|w) (ti[ck]{1,2}e[tc]\p{L}*|tykiec\p{L}*|karc\p{L}*|kart\p{L}*|li[sś]c\p{L}*|apce|aplikacji|systemie)|na mniej godzin|mniej godzin\p{L}*,? ni[zż] (\p{L}+ )?(robi|pracowa|by[lł]o)|(dojazd|czekani|sprz[aą]tani|przejazd)\p{L}* (\p{L}+ )?(nie ?p[lł]atn|nie ?platn|nie ?op[lł]acan|nie ?oplacan|bezp[lł]atn|bezplatn|za darmo)|za (czekanie|dojazd|sprz[aą]tanie|przejazd) (\p{L}+ )?nie (p[lł]ac|plac)|(wyp[lł]at|wyplat|p[lł]ac|kas[aęy]|pieni|got[oó]wk)\p{L}* (\p{L}+ )?w kopercie|(na|jako|dostaj\p{L}*|dosta[lł]\p{L}*|daj[aą]|dali|formularz\p{L}*) 1099(?!\d)|1099 zamiast|(czek(?!a)\p{L}*|wyp[lł]at\p{L}*|wyplat\p{L}*|pask\p{L}*|pensj\p{L}*),? (\p{L}+ )?brak\p{L}* (mi |nam )?(\d+ )?(godzin|nadgodzin|dni|dnia|dni[oó]wk|pieni|kas|dolar|\$)|brak\p{L}* (mi |nam )?(\d+ )?(godzin\p{L}*|nadgodzin\p{L}*|dni|dnia|\$\d+|\d+ dolar\p{L}*) (na|w|z) (czeku|czek|wyp[lł]a|wypla|pasku|ti[ck]{1,2}e)|(wyp[lł]at|wyplat|kas[ayę]|pensj|czek(?!a)|zap[lł]at|zaplat)\p{L}* (\p{L}+ )?(nie by[lł]o|nie ma|nie przysz[lł]\p{L}*|si[eę] sp[oó][zź]ni\p{L}*|sp[oó][zź]nia\p{L}*)|(robi|robot|prac|pracuj|pracowa|zatrudni)\p{L}* (\p{L}+ )?bez (umowy|kontraktu)|(obci[eę]|obci[aą]|uci[eę]|uci[aą]|skr[oó]ci|zabra|odj[eę]|odci[aą]gn|potr[aą]ci)\p{L}* (mi |nam |mu )?([\p{L}\d$.]+ ){0,3}(z |ze )(ti[ck]{1,2}e[tc]\p{L}*|tykiet\p{L}*|kart\p{L}*|wyp[lł]at\p{L}*|wyplat\p{L}*|czek\p{L}*|listy|pask\p{L}*)|nie (wpisa|zapisa|zanotowa|policzy|doliczy|odnotowa|zaliczy|uwzgl[eę]dni)\p{L}* (mi |nam |nas |mnie |ich |go )?(\d+ )?(\p{L}+ )?(godzin|nadgodzin|czasu|sobot|niedziel|dojazd|czekani|dni(?!\p{L})|dnia|na (ti[ck]{1,2}e[tc]|kart|list)|do (ti[ck]{1,2}e[tc]|kart|list))|nie (ma|by[lł]o|maj[aą]) (mnie|nas|tego|tych godzin|godzin) na (ti[ck]{1,2}e[tc]\p{L}*|tykiet\p{L}*|kar(t|cie)|li[sś]cie|papier)|(godzin\p{L}*|nadgodzin\p{L}*|czas\p{L}*|dojazd\p{L}*|sprz[aą]tani\p{L}*|czekani\p{L}*) (\p{L}+ )?si[eę] nie licz|nie licz[aą] (mi |nam )?(\p{L}+ )?(godzin|czas|dojazd|czekan|sprz[aą]tan|nadgodzin)|bez odbi(cia|jania)|po odbici\p{L}* (wyj[sś]cia |karty |zegara )?([\p{L}\d$.]+ ){0,3}(jeszcze|dalej|kaza|ka[zż][aą]|musi|sprz[aą]ta|robi|pracowa)|przed odbici\p{L}* wej[sś]ci|(kaza\p{L}*|ka[zż](e|[aą])(?!\p{L})) (mi |nam )?(\p{L}+ ){0,2}odbi\p{L}* (\p{L}+ ){0,2}i (dalej|jeszcze|wr[oó]ci|robi|pracowa)|(kaza\p{L}*|ka[zż](e|[aą])(?!\p{L})) (mi |nam )?nie odbi|nie (pozwoli|dali)\p{L}* (\p{L}+ )?odbi|poza zegarem|poza ksi[eę]g\p{L}*|poza ksi[aą][zż]k\p{L}*|poza ewidencj\p{L}*|poza list[aą] p[lł]ac|(robot\p{L}*|fuch\p{L}*|p[lł]ac[aąeęi]\p{L}*|zap[lł]ac\p{L}*|zaplac\p{L}*|wyp[lł]at\p{L}*|wyplat\p{L}*|kas[aęyąe]|pieni\p{L}*|zarabia\p{L}*|zarobi\p{L}*|godzin\p{L}*|pracuj\p{L}*|pracowa\p{L}*) na lewo(?!\p{L})(?! (od|obok|stron|przy|w |i )))/iu },
+  { id: 'safety',  label: 'Safety',        re: /\b(no (water|harness|rails?|mask|shoring|trench box|fall protection)|unsafe|missing (guard ?rails?|rails?|toe ?boards?|harness(es)?|hole covers?|covers?|barricades?|shoring|trench box|fall protection|tie[- ]?offs?)|(harness(es)?|rails?|covers?|barricades?|shoring|trench box|toe ?boards?) (was |were |is |are )?missing|ppe|guard( ?rails?)?|osha|near miss|exposed(?! aggregate)|fumes)\b|(^|[^\p{L}])(sin arn[eé]s|insegur|sin agua|sin barandal|sin casco|sin mascarilla|casi accidente|vapores)|(^|[^\p{L}])((bez|brak\p{L}*|zabrak\p{L}*|nie (by[lł]o|ma|mam|mamy|maj[aą]|mieli\p{L}*|mia[lł]\p{L}*|dali|da[lł]|dostali\p{L}*|dosta[lł]\p{L}*|dostaj\p{L}*|zalo[zż]\p{L}*|za[lł]o[zż]\p{L}*|postawi\p{L}*|zrobi\p{L}*)) (\p{L}+ )?(szelek|szelk(i|a)|uprz[eę][zż]y|uprz[aą][zż]|harnes\p{L}*|harness\p{L}*|asekuracj\p{L}*|zabezpiecze\p{L}*|barierek|barier\p{L}*|por[eę]czy|kask[uó]w|kasku|kaskow|okular\p{L}*|masek|maski|respirator\p{L}*|r[eę]kawic\p{L}*|wody|obudowy|rozp[oó]r|umocnie\p{L}*|trench ?box\p{L}*|box(a|u)|boksu|linki|lin|liny|siat(ki|ek) (ochronn|asekuracyjn|zabezpiecz)\p{L}*|os[lł]on\p{L}*|pokryw\p{L}*|przykry(ci|w)\p{L}*|zakry(ci|w)\p{L}*|wentylacj\p{L}*|o[sś]wietleni\p{L}*|ga[sś]nic\p{L}*|apteczk\p{L}*|ochronn\p{L}*|ochron(y|a|ie) (s[lł]uch|oczu|oczy|osobist|dr[oó]g|twarz|g[lł]ow|przed (upad|spad)|zbiorow|indywidualn|r[aą]k)\p{L}*|kamizel\p{L}*|ta[sś]m\p{L}* ostrzegawcz\p{L}*|toalet\p{L}*|toi ?toi\p{L}*|tojtoj\p{L}*|kibl\p{L}*|kapturk\p{L}*|grzybk\p{L}*|nasadek|nak[lł]adek|uziemieni\p{L}*|wyj[sś]cia awaryjn\p{L}*|zatyczek|stoper[oó]w|nauszni\p{L}*|ochronnik\p{L}*|gardre\p{L}*|gardrej\p{L}*|reling\p{L}*|rajling\p{L}*|cie[nń]i?a(?! w[aą]tpliw)|cieniu|desk(i|a|ę) (kraw[eę][zż]nikow|burtow|odbojow)\p{L}*|bortnic\p{L}*|sygna[lł]\p{L}* cofania|alarm\p{L}* cofania|sygnalizator\p{L}*|stop(ek|ki) (antypo[sś]lizg\p{L}*|gumow\p{L}*))(?!\p{L})|(bez|nie mia[lł]\p{L}*|nie ma(j[aą])?) (\p{L}+ )?(szkoleni\p{L}*|uprawnie[nń]|karty operatora|certyfikat\p{L}*)(?!\p{L})|(bez|brak\p{L}*|zabrak\p{L}*|nie (by[lł]o|ma|mam|mamy|maj[aą]|mieli\p{L}*|mia[lł]\p{L}*|dali|da[lł]|dostali\p{L}*|dosta[lł]\p{L}*|dostaj\p{L}*|zalo[zż]\p{L}*|za[lł]o[zż]\p{L}*|postawi\p{L}*|zrobi\p{L}*)) (\p{L}+ )?szalunk\p{L}* (w |do |na |dla )?(wykop|row)|wykop\p{L}* (\p{L}+ ){0,2}(bez|brak\p{L}*|zabrak\p{L}*|nie (by[lł]o|ma|mam|mamy|maj[aą]|mieli\p{L}*|mia[lł]\p{L}*|dali|da[lł]|dostali\p{L}*|dosta[lł]\p{L}*|dostaj\p{L}*|zalo[zż]\p{L}*|za[lł]o[zż]\p{L}*|postawi\p{L}*|zrobi\p{L}*)) (\p{L}+ )?(szalunk|umocni|obudow|rozp[oó]r|zabezpiecz|box|trench)|(wody|szelek|uprz[eę][zż]y|harnes\p{L}*|barierek|barier|por[eę]czy|kask[oó]w|kasku|masek|maski|okular\p{L}*|zabezpiecze\p{L}*|obudowy|rozp[oó]r|toalet\p{L}*|apteczk\p{L}*|cienia)(?!\p{L}) (\p{L}+ )?(nie by[lł]o|nie ma|brak\p{L}*|zabrak\p{L}*)|(barierk\p{L}*|barier\p{L}*|por[eę]cz\p{L}*|os[lł]on\p{L}*|przykryci\p{L}*|pokryw\p{L}*|zabezpieczeni\p{L}*|obudow\p{L}*|rozpor\p{L}*|trench ?box\p{L}*|gardre\p{L}*|reling\p{L}*) (\p{L}+ )?(zdj[eę]l\p{L}*|zdj[aą][lł]\p{L}*|zdj[eę]t\p{L}*|zdejm\p{L}*|usun[aąię]\p{L}*|wyrwa\p{L}*|brak\p{L}*|nie by[lł]o|nie ma)|(zdj[eę]l\p{L}*|zdj[aą][lł]\p{L}*|zdj[eę]t\p{L}*|zdejm\p{L}*|usun[aąię]\p{L}*|wyrwa\p{L}*|brak\p{L}*) (\p{L}+ )?(barierk\p{L}*|barier\p{L}*|por[eę]cz\p{L}*|os[lł]on\p{L}*|przykryci\p{L}*|pokryw\p{L}*|zabezpieczeni\p{L}*|obudow\p{L}*|rozpor\p{L}*|trench ?box\p{L}*|gardre\p{L}*|reling\p{L}*)|(szelk\p{L}*|uprz[aą][zż]|uprz[eę][zż]\p{L}*|harnes\p{L}*|kask\p{L}*|link(a|i|ę|e)(?!\p{L})|lin[ay]|drabin\p{L}*|rusztowani\p{L}*|przed[lł]u[zż]acz\p{L}*|kab(el|l\p{L}*)|gniazdk\p{L}*|przew[oó]d(?!ni)\p{L}*|hamul\p{L}*|alarm\p{L}* cofania|sygna[lł]\p{L}* cofania) (\p{L}+ )?(zepsu\p{L}*|uszkodz\p{L}*|po[lł]ama\p{L}*|p[eę]kni[eę]\p{L}*|p[eę]k[lł]\p{L}*|lu[zź]n\p{L}*|chwia\p{L}*|chwiej\p{L}*|chwieje|dziuraw\p{L}*|przetart\p{L}*|przerwan\p{L}*|nie ?przymocowan\p{L}*|nie ?przykr[eę]con\p{L}*|nie ?sprawdzon\p{L}*|nie ?zakotwion\p{L}*|nie dzia[lł]a\p{L}*|nie trzyma\p{L}*|bez (atest|przegl[aą]d|stop|kotw|kotew|zakotwie)\p{L}*|[sś]lisk\p{L}*|si[eę] [sś]lizga\p{L}*)|(zepsu\p{L}*|uszkodz\p{L}*|po[lł]ama\p{L}*|p[eę]kni[eę]\p{L}*|p[eę]k[lł]\p{L}*|lu[zź]n\p{L}*|chwia\p{L}*|chwiej\p{L}*|chwieje|dziuraw\p{L}*|przetart\p{L}*|przerwan\p{L}*|nie ?przymocowan\p{L}*|nie ?przykr[eę]con\p{L}*|nie ?sprawdzon\p{L}*|nie ?zakotwion\p{L}*|nie dzia[lł]a\p{L}*|nie trzyma\p{L}*|bez (atest|przegl[aą]d|stop|kotw|kotew|zakotwie)\p{L}*|[sś]lisk\p{L}*|si[eę] [sś]lizga\p{L}*) (\p{L}+ )?(szelk\p{L}*|uprz[aą][zż]|uprz[eę][zż]\p{L}*|harnes\p{L}*|kask\p{L}*|link(a|i|ę|e)(?!\p{L})|lin[ay]|drabin\p{L}*|rusztowani\p{L}*|przed[lł]u[zż]acz\p{L}*|kab(el|l\p{L}*)|gniazdk\p{L}*|przew[oó]d(?!ni)\p{L}*|hamul\p{L}*|alarm\p{L}* cofania|sygna[lł]\p{L}* cofania)|lu[zź]n\p{L}* (desk|pomost|stopni|barier|por[eę]cz)|(ga[sś]nic|apteczk)\p{L}* (\p{L}+ )?(pust|bez przegl[aą]d|przeterminowan|roz[lł]adowan|nie dzia[lł]a)|nie (ma|by[lł]o) (gdzie|do czego|czego) (si[eę] )?(przypi|wpi|zaczepi|zapi)|pod (wisz[aą]c\p{L}*|podniesion\p{L}*) (\p{L}+ )?([lł]adunk|ci[eę][zż]ar|belk|palet|blach|pr[eę]t)|([lł]adun\p{L}*|ci[eę][zż]ar\p{L}*|belk\p{L}*|palet\p{L}*) (\p{L}+ )?nad (nami|nimi|lud[zź]mi|g[lł]owami|ekip\p{L}*|ch[lł]opak\p{L}*|robotnik\p{L}*)|nad (nami|lud[zź]mi|g[lł]owami) (\p{L}+ )?([lł]adun|ci[eę][zż]ar|belk|palet)|([sś]cian\p{L}*|skarp\p{L}*|grunt\p{L}*|ziemi\p{L}*|wykop\p{L}*|piach\p{L}*|piasek) (\p{L}+ )?si[eę] (sypi|sypa|osypuj|obsypuj|osuwa|obsuwa|wal[aąi])|si[eę] (sypi[aą]|osypuj\p{L}*|obsypuj\p{L}*|osuwa\p{L}*|obsuwa\p{L}*) ([sś]cian|skarp|grunt|ziemi|wykop|piach|piasek)|(kabl\p{L}*|kabel|przew[oó]d(?!ni)\p{L}*|przed[lł]u[zż]acz\p{L}*|gniazdk\p{L}*|elektryka) (\p{L}+ )?(w wodzie|w ka[lł]u[zż]\p{L}*|na mokr\p{L}*|zamokn\p{L}*|zalan\p{L}*(?! beton)|iskrz\p{L}*)|iskrz\p{L}* (\p{L}+ )?(z |ze )?(gniazdk|kab|przew[oó]d|przed[lł]u[zż]|skrzynk|rozdzielni)|gaz\p{L}* (\p{L}+ )?si[eę] ulatnia|ulatnia\p{L}* si[eę] gaz|wyciek\p{L}* gazu|czu[cć] gaz|(zapach|smr[oó]d)\p{L}* gazu|(uszkodz|przeci|przerwa|zerwa|trafi|uderzy|rozwali|rozerwa)\p{L}* (\p{L}+ )?(gazoci[aą]g\p{L}*|rur\p{L}* gazow\p{L}*|lini\p{L}* gazow\p{L}*|lini\p{L}* energetyczn\p{L}*|gaz(?!\p{L}))|(brak|bez|nie (by[lł]o|dali|daj[aą]|pozwoli\p{L}*|pozwala\p{L}*|ma)) (\p{L}+ )?(\p{L}+ )?przerw\p{L}* na (wod|picie|cie[nń])|nie (pozwala|pozwoli|daj[aą]|dali)\p{L}* (\p{L}+ )?(pi[cć]|napi[cć] si[eę])(?!\p{L})|(zablokowan|zastawion|zamkni[eę]t|zagracon)\p{L}* (\p{L}+ )?(wyj[sś]ci\p{L}*|drog\p{L}*) (ewakuacyjn|awaryjn|uciecz)|(wyj[sś]ci\p{L}*|drog\p{L}*) (ewakuacyjn|awaryjn)\p{L}* (\p{L}+ )?(zablokowan|zastawion|zamkni[eę]t|zagracon)|niebezpiecz(?!n(e|ych|ymi|ego|ym|a|ą) (odpad|materia[lł]|substancj|chemikal|towar|[lł]adunk))\p{L}*|nie ?bezpieczn\p{L}*|nie (jest|by[lł]o|by[lł]a|by[lł]|s[aą]|by[lł]y|wydaje si[eę]) bezpieczn\p{L}*|nie ?zabezpiecz\p{L}*|nie ?(zakry|przykry)(li|[lł]|l|to)(?!\p{L})|nie ?zakryt\p{L}*|nie ?przykryt\p{L}*|nie ?os[lł]oni[eę]t\p{L}*|nie ?ogrodzon\p{L}*|nie ?oznakowan\p{L}*|nie ?(przypi[eę]t|wpi[eę]t)\p{L}*|nie (by[lł]\p{L}* |s[aą] |jest )(przypi[eę]t|wpi[eę]t)\p{L}*|nie przypina\p{L}*|bez przypi[eę]cia|(otwart|odkryt)\p{L}* (szyb|otw[oó]r|otwory|dziur|kraw[eę]d)|pod napi[eę]ciem|go[lł]\p{L}* (przew[oó]d|przewody|kabl|kabel|drut)|ods[lł]oni[eę]t\p{L}* (przew|kabl|kabel|drut|pr[eę]t|zbrojeni)|opar(y|[oó]w|ach|ami)(?!\p{L})|spalin\p{L}*|wyziew\p{L}*|zaczadz\p{L}*|tlen(ek|ku) w[eę]gla|czadem(?!\p{L})|(czujnik\p{L}*|alarm\p{L}*|detektor\p{L}*) (\p{L}+ )?czadu|(ci[eę]\p{L}*|ci[aą][cć]|ci[aą][lł]\p{L}*|szlifowa\p{L}*|kuli\p{L}*|kuj\p{L}*) (\p{L}+ )?na sucho|prawie (by[lł] |mia[lł]\p{L}* )?wypad|prawie (\p{L}+ )?(spad|zgin|uderzy|przygni|zabi(?!er)|trafi|wpad|przewr|pora[zż]|porazi|przejecha|potr[aą]ci|zmia[zż]d|przyci|przewal|zawal|run)|o ma[lł]o (co )?(nie )?(\p{L}+ )?(spad|zgin|uderzy|przygni|zabi(?!er)|trafi|wpad|przewr|pora[zż]|porazi|przejecha|potr[aą]ci|zmia[zż]d|przyci|przewal|zawal|run)|o w[lł]os(?!\p{L})|(ma[lł]o|niewiele) brakowa[lł]o|cudem (nikt|nic|unikn|nie|ocal|prze[zż]y)|zawali(ł|l)\p{L}* si[eę]|si[eę] zawali\p{L}*|osun[eę][lł]\p{L}* si[eę]|osun[aą][lł] si[eę]|si[eę] osun\p{L}*|obsun\p{L}* si[eę]|si[eę] obsun\p{L}*|osypa\p{L}* si[eę]|si[eę] osypa\p{L}*|run[eę][lł]\p{L}*|run[aą][lł]|przewr[oó]ci\p{L}* si[eę] (rusztow|drabin|d[zź]wig|podno[sś]nik|zwy[zż]k|kopar|maszyn|[sś]cian|wywrot|ci[eę][zż]ar|palet|stos|kontener|w[oó]zek|bobcat|skid)|(rusztow|drabin|d[zź]wig|podno[sś]nik|zwy[zż]k|kopar|maszyn|[sś]cian|wywrot|w[oó]zek|bobcat|skid)\p{L}* si[eę] przewr[oó]ci|(olewa|[lł]ami|[lł]ama|nie przestrzega|narusza|naruszy|omija)\p{L}* (\p{L}+ ){0,2}(bhp|bezpiecze\p{L}*)|(zero|[zż]adne\p{L}*|brak|bez) bhp|bhp (\p{L}+ )?(le[zż]y|zero|nie istnieje|nie ma|nie by[lł]o|[zż]adne))/iu },
+  { id: 'treat',   label: 'Treatment',     re: /\b(yell(ed|ing|s)?|scream\w*|slurs?|harass\w*|threat\w*|discriminat\w*|singled out|wrote me up|racis[mt]\w*|retaliat\w*)\b|(^|[^\p{L}])(grit[aeoáéó]|amenaz|acoso|acos[aó]|insult|discrimin|represali|racist)|(^|[^\p{L}])(krzycz(?!a[lł](em|am)|eli[sś]my|ymy|[eę](?!\p{L}))\p{L}*|nakrzycz\p{L}*|krzyk(i|[oó]w|iem|ami)?(?!\p{L})|krzykn\p{L}* na (mnie|nas|niego|ni[aą]|ludzi|ch[lł]op|wszystk|ekip)|wrzeszcz\p{L}*|nawrzeszcz\p{L}*|wrzask\p{L}*|wydziera\p{L}* si[eę]|wydar(ł|l|li|[lł]a)\p{L}* si[eę]|dar(ł|l|li|[lł]a) si[eę] na|si[eę] na (mnie|nas|niego|ni[aą]|ludzi|wszystk\p{L}*|ch[lł]op\p{L}*|ekip\p{L}*) (wydar|wydziera|dar[lł]|drze|drz[aą]|wy[zż]y|uwzi)|drze si[eę] na|drze (mord|ryj|jap|g[eę]b)|drz[aą] si[eę] na|opierdol\p{L}*|opieprz\p{L}*|ochrzan\p{L}*|zjeba(ł|l|li|[lł]a)\p{L}* (mnie|nas|go|j[aą]|ich|ca[lł]|wszystk|ekip|brygad)|zjeb(ka|k[eęi]|ce)(?!\p{L})|objecha\p{L}* (mnie|nas|go|j[aą])|obsztorc\p{L}*|wyzywa\p{L}*|wyzwa(ł|l|li|[lł]a)\p{L}* (mnie|nas|go|j[aą]|od|ich)|wyzwisk\p{L}*|obelg\p{L}*|(obra[zż]a(ł|l|li|j[aą]|[lł]a|[cć]|c)?|obrazi(ł|l|li|[lł]a))(?!\p{L}) (mnie|nas|go|j[aą]|ich|ludzi|wszystk\p{L}*|ch[lł]op\p{L}*|polak\p{L}*|koleg\p{L}*|robotnik\p{L}*)(?!\p{L})|obra[zź]liw\p{L}*|poni[zż]a\p{L}*|poni[zż]y(ł|l|li|[lł]a|[cć])|poni[zż]eni\p{L}*|upokarza\p{L}*|upokorzy\p{L}*|upokorzeni\p{L}*|bluzga\p{L}* na|bluzg(i|ami|[oó]w)(?!\p{L})|(kl[aą][lł]|kl[eę][lł]a|kl[eę]li|klnie|kln[aą]|przeklina\p{L}*) na (mnie|nas|niego|ni[aą]|ludzi|ch[lł]op|wszystk|ekip|polak)|(s|wy)pierdala(j|[cć]|jcie)(?!\p{L})|(s|wy)pieprza(j|[cć]|jcie)(?!\p{L})|polaczk\p{L}*|polack\p{L}*|pollack\p{L}*|nazwa(ł|l|li|[lł]a)\p{L}* (mnie|nas|go|j[aą]) (\p{L}+ ){0,2}(idiot|debil|kretyn|psem|[sś]mie[cć]|g[oó]wn|ch[uó]j|pizd|cip|cwel|peda|brudas|ciul|baran|ma[lł]p|osio|leni|polaczk|polack|imigrant|nielegal)|rasist\p{L}*|rasizm\p{L}*|dyskrymin\p{L}*|faworyz\p{L}*|kumoterst\p{L}*|kolesiostw\p{L}*|tylko (swoi|swoich|swoim|jego|jej|meksyka\p{L}*|latynos\p{L}*|hiszpa\p{L}*|czarn\p{L}*|bia[lł]\p{L}*|kumpl\p{L}*|koled\p{L}*|koleg\p{L}*|rodzin\p{L}*|krewn\p{L}*) (\p{L}+ ){0,3}(nadgodzin|overtime|overtajm|lepsz|sobot)|zaczepia\p{L}* (dziewczyn|kobiet|lask|babk)\p{L}*|podrywa\p{L}* (dziewczyn|kobiet|lask|babk|mnie)|n[eę]ka\p{L}*|n[eę]kani\p{L}*|molest\p{L}*|mobbing\p{L}*|zastrasz\p{L}*|gn[eę]bi\p{L}*|szykan\p{L}*|zn[eę]ca\p{L}*|uwzi[aą](ł|l)\p{L}* si[eę]|uwzi[eę]li si[eę]|uwzi[eę][lł]a si[eę]|czepia\p{L}* si[eę] (mnie|nas|tylko|ci[aą]gle|o wszystko)|czepi(ł|l)\p{L}* si[eę] (mnie|nas)|wy[zż]y(wa|[lł]|l)\p{L}* si[eę] na (mnie|nas|nim|niej|ludziach|ch[lł]op|wszystk|ekip|polak|nowych)|haras\p{L}*|harrass\p{L}*|obmacywa\p{L}*|maca\p{L}* (mnie|j[aą]|nas|dziewczyn|kobiet)|seksualn\p{L}* (uwag|zaczep|propozy|moles|nap|aluzj|tekst)|(uwag|tekst|zaczep|propozycj|aluzj|[zż]art)\p{L}* (\p{L}+ )?seksualn|[sś]mi(a|ej)\p{L}* si[eę] z (mnie|nas|niego|niej|mojego|mojej|naszego|naszej|akcent|polak|polsk|angielsk|imigrant)|jaj(a|ca) (\p{L}+ )?z (mnie|nas|niego|niej|polak\p{L}*|polsk\p{L}*|akcent\p{L}*|imigrant\p{L}*)|nabija\p{L}* si[eę] z (mnie|nas|akcent|polak|polsk)|wy[sś]miewa\p{L}*|wy[sś]mia(ł|l|li|[lł]a)\p{L}*|grozi(li|[lł]|l|[lł]a)(?!\p{L})(?! (zawal|upad|wypad|run|spad|osun|przewr|niebezpie|pora[zż]|zalan|po[zż]ar|katastrof|palcem|deszcz|burz|opad|ulew|[sś]nieg|mr[oó]z|przymroz|wiatr|wichur|grad|kar[aąy] umown|op[oó][zź]nieni))|(grozi|gro[zż][aą]|gro[zż][aą]c\p{L}*)( (mi|nam|mu|jej|im|wszystkim|ludziom))?,? (zwolnieniem|zwolni[cć]|wyrzuceniem|wyrzuci[cć]|wywaleniem|wywali[cć]|[zż]e |ze |pobiciem|pobi[cć]|odes[lł]a|deport|imigrac|policj)|zagrozi(li|[lł]|l|[lł]a)(?!\p{L})(?! (zawal|upad|wypad|run|spad|osun|przewr|niebezpie|pora[zż]|zalan|po[zż]ar|katastrof|palcem|deszcz|burz|opad|ulew|[sś]nieg|mr[oó]z|przymroz|wiatr|wichur|grad|kar[aąy] umown|op[oó][zź]nieni))|pogrozi\p{L}*|gro[zź]b\p{L}*|strasz\p{L}* (nas|mnie|ich|ludzi|ch[lł]op\p{L}*|wszystk\p{L}*|go|j[aą]|zwoln\p{L}*|wyrzuc\p{L}*|policj\p{L}*|imigr\p{L}*)(?!\p{L})|strasz\p{L}*,? (że|ze) |(kaza|powiedzia|krzycza|wrzeszcza)\p{L}* (mi |nam |mu |jej )?(\p{L}+ )?(spada[cć]|spadaj|wynocha|wynosi[cć] si[eę]|won)(?!\p{L})|(że|ze|to|bo|albo|inaczej) (mnie|nas|go|j[aą]|ci[eę]|was) (\p{L}+ )?(zwolni[aąę]?|zwolnię|wyrzuci|wyrzuc[aąę]|wywal[aąię]|wypierdol[aąię]|wypieprz[aąy]|pobij[eę]|zabij[eę]|zgnoi|fajern\p{L}*)(?!\p{L})(?! (wcze[sś]niej|o \d|do domu|przed|po \d|na (obiad|lunch|przerw)))|jak (ci |wam )?si[eę] nie podoba|jak (ci |wam )?nie pasuje|zem[sś]ci\p{L}*|zemst\p{L}*|m[sś]ci\p{L}* si[eę]|m[sś]c[aą] si[eę]|odwet\p{L}*|w odwecie|za kar[eę](?!\p{L})|ukara\p{L}* (mnie|nas|go|j[aą]|ich|za)|za to,? (\p{L}+ )?(że|ze) (\p{L}+ ){0,2}(zg[lł]osi|zg[lł]asza|poskar[zż]|z[lł]o[zż]y|powiedzia|posz[lł]|poszed|dzwoni|zadzwoni|upomnia|zapyta|pyta)|za (skarg[eęi]|zg[lł]oszeni\p{L}*|t[eę] skarg)|(zwolni|wyrzuci|wywali|wypierdoli|odes[lł]a|przenie[sś]|zabra|obci[eę]|obci[aą]|nie daj|nie dost)\p{L}* (mnie|nas|go|j[aą]|ich|mi|nam)( [\p{L}\d]+){0,3},? (bo|po tym,? jak|jak tylko|odk[aą]d|od kiedy) (\p{L}+ ){0,3}(zg[lł]osi|zg[lł]asza|poskar[zż]|skar[zż]y|z[lł]o[zż]y|posz[lł]|poszed|zadzwoni|dzwoni|upomnia|zapyta|pyta|odm[oó]wi|zapisa|wst[aą]pi|zwi[aą]zk|steward|m[eę][zż]\p{L}* zaufania|osha|delegat|biznes ?agent|business ?agent)|(po tym,? jak|od kiedy|odk[aą]d|jak tylko) (\p{L}+ ){0,2}(zg[lł]osi|zg[lł]asza|poskar[zż]|skar[zż]y|z[lł]o[zż]y|posz[lł]|poszed|zadzwoni|dzwoni|upomnia|zapyta|pyta|odm[oó]wi|zapisa|wst[aą]pi|zwi[aą]zk|steward|m[eę][zż]\p{L}* zaufania|osha|delegat|biznes ?agent|business ?agent)\p{L}*( [\p{L}\d]+){0,4},? (\p{L}+ ){0,2}(dostaj\p{L}* (\p{L}+ )?(gorsz|najgorsz|mniej)|nie (daj|dost|bior|wezm)\p{L}*|przenie|zabra|obci|wywal|wyrzuc|zwolni|odes[lł]a|krzycz|czepia|gorzej|gorsz|najgorsz|mniej|traktuj|uwzi|szykan|daj[aą] (mi |nam )?(\p{L}+ )?(gorsz|najgorsz))|traktuj\p{L}* (nas |mnie |ich |polak\p{L}* |)?(gorzej|inaczej|jak (psa|psy|[sś]mie|g[oó]wn|niewolnik|byd|zwierz)|z g[oó]ry)|traktowa\p{L}* (nas |mnie |ich |)?(gorzej|inaczej|jak (psa|psy|[sś]mie|g[oó]wn|niewolnik|byd|zwierz))|gorzej (nas |mnie |ich )?traktuj|nagan\p{L}*|upomnieni\p{L}*|upomnia\p{L}* (mnie|nas|na pi[sś]mie)|write ?-?up\p{L}*|wrajtap\p{L}*|rajtap\p{L}*|wpisa\p{L}* (mi |mnie )?(nagan|upomn)|popchn\p{L}* (mnie|nas|go|j[aą]|koleg\p{L}*|ch[lł]opak\p{L}*)|popycha\p{L}* (mnie|nas|go|j[aą]|ludzi)|(szarpa|szarpn)\p{L}* (mnie|nas|go|j[aą])(?!\p{L})|uderzy(ł|l|li|[lł]a) (mnie|nas|go|j[aą]) (pi[eę][sś]ci|w twarz|w g[eę]b|w mord|r[eę]k)|pobi(ł|l|li|[lł]a|cie)(?!\p{L})(?! rekord)|rzuci(ł|l|li|[lł]a) (\p{L}+ )?(we mnie|w nas|w niego|w ni[aą]|w koleg\p{L}*|w ch[lł]opak\p{L}*|w robotnik\p{L}*)|spoliczkowa\p{L}*)/iu },
 ]
 const detectFlags = (t) => FLAGS.filter((f) => f.re.test(t || '')).map((f) => ({ id: f.id, label: f.label }))
 // A flag is sealed with its English label, the way the printed log reads it,
@@ -232,6 +317,14 @@ const chainWrite = serial()
 
 function appendEntry(draft) {
   return chainWrite(() => sealEntry(draft))
+}
+
+// From the moment an entry is kept, nothing that goes wrong may make it look
+// lost, or he seals the same day twice. While the database is out of reach
+// (store.js) it goes on top of what the screen already has.
+async function addToLog(entry) {
+  const onTop = () => [entry, ...LOG].sort(store.newestFirst)
+  LOG = (await store.put(entry)) ? await store.readAll().catch(onTop) : onTop()
 }
 
 async function sealEntry(draft) {
@@ -264,8 +357,7 @@ async function sealEntry(draft) {
     zone: zoneId(),
     prev,
   }
-  await store.put(await seal(body))
-  LOG = await store.readAll()
+  await addToLog(await seal(body))
   logChanged()
   return LOG
 }
@@ -288,8 +380,7 @@ async function voidEntry(hash) {
       zone: zoneId(),
       prev,
     }
-    await store.put(await seal(body))
-    LOG = await store.readAll()
+    await addToLog(await seal(body))
   })
   logChanged()
   paintEntries()
@@ -316,6 +407,7 @@ let hoursUntouched = true
 // far, and the member seals the same day twice — seen in the field, day one.
 let stopMic = () => {}
 let CONTRACTOR_SUG = []
+let paintSug = () => {}
 
 // The overtime tiers come out of the agreement itself, not folklore. Almost
 // everyone on a jobsite will tell you "double after 10" — that is the SATURDAY
@@ -405,10 +497,16 @@ function payType() {
 // worked go by the day's tiers; the hours added to reach it are straight time
 // (showup.js).
 function daySplit() {
+  // Just my own hours: his own rule (week.js), no day types, no floors.
+  if (OWN()) return ownSplit(total, ownRules().ot)
   const type = payType()
   if (!SHORT?.used) return splitHours(total, type)
   return floorSplit(splitHours(SHORT.logged, type), total - SHORT.logged)
 }
+
+// The rate box, as a number. The box's own minimum does not stop a minus sign
+// that is typed, and a day was sealed at -53 an hour.
+const rateTyped = () => Math.max(0, Number($('#fRate').value) || 0)
 
 function paintHours() {
   // What Log it refused is there now, however it got there: the + button,
@@ -420,20 +518,31 @@ function paintHours() {
   // How many characters the figure is: 10.5 is drawn to fit beside the + button.
   $('#outTotal').dataset.len = hrs(total).length
   const s = daySplit()
-  $('#splitOut').innerHTML = [
+  const rate = rateTyped()
+  $('#splitOut').innerHTML = (OWN() ? sumLines(s, rate) : [
     s.st ? `<span><em>${t('straight')}</em> <b>${hrs(s.st)}</b></span>` : '',
     s.ot ? `<span class="x-ot"><em>${t('timeHalf')}</em> <b>${hrs(s.ot)}</b></span>` : '',
     s.dt ? `<span class="x-dt"><em>${t('double')}</em> <b>${hrs(s.dt)}</b></span>` : '',
-  ].filter(Boolean).join('') || `<span>${t('noHours')}</span>`
+  ].filter(Boolean).join('')) || `<span>${t('noHours')}</span>`
+  paintWhen()
 
-  const rate = Number($('#fRate').value) || 0
+  // No rate yet, as on a new install in own-hours mode: the box glows until
+  // one is typed, since without it Ledger counts the hours but not the pay
+  // (nor checks a paycheck). A union member's comes from the agreement, so
+  // his never glows before that has loaded.
+  $('#fRate').closest('.line').classList.toggle('need', !(rate > 0) && (OWN() || CONTRACT != null))
   const g = grossOf(s, rate)
   $('#grossOut').textContent = g == null ? '—' : usd(g)
+  // Before he has typed a rate his form has nothing to add up: the number of
+  // hours stands right above, and an empty dash only looks broken.
+  $('#grossOut').hidden = OWN() && g == null
+  $('.tally').hidden = OWN() && g == null && s.st > 0 && !s.ot
 
   const ot = overtimeSource(CONTRACT)
   const rule = ot.overtime[dayType]
   const dayKeyMap = { weekday: 'dayWeekday', saturday: 'daySaturday', sunday: 'daySunday', fourTens: 'dayFourTens' }
-  $('#ruleSum').textContent = rule ? t('howPaid', { day: t(dayKeyMap[dayType]).toLowerCase() }) : ''
+  const named = t(dayKeyMap[dayType])
+  $('#ruleSum').textContent = rule ? t('howPaid', { day: /^(Sat|Sun)/.test(named) ? named : named.toLowerCase() }) : ''  // Saturday keeps its capital
   // Four 10s carries its whole condition in the app's own words, in his
   // language: the data's note for it once left out the holiday week.
   const note = dayType === 'fourTens' ? t('fourTensRule') : rule && pick(rule, 'note')
@@ -451,11 +560,38 @@ function paintHours() {
   announce(hoursSaid)
 }
 
+// Just my own hours: where the pay comes from, as a sum he can check in his
+// head. Overtime is written as the rate times 1.5, never as a rounded rate of
+// its own, so the line always adds up to the pay beside it.
+const sumLines = (s, rate) => {
+  const by = rate > 0 ? ` \u00d7 ${usd2(rate)}` : ''
+  return [
+    s.st ? `<span class="sum">${hrs(s.st)} h${by}</span>` : '',
+    s.ot ? `<span class="sum x-ot">${hrs(s.ot)} h${by} \u00d7 1.5</span>` : '',
+  ].filter(Boolean).join('')
+}
+
+// Just my own hours: Today and Yesterday are one tap. Any other date is picked
+// in the Date box, and then neither is lit.
+function paintWhen() {
+  const on = $('#fDate').value, today = dayKey()
+  $('#dToday').setAttribute('aria-pressed', on === today)
+  $('#dYesterday').setAttribute('aria-pressed', on === addDays(today, -1))
+}
+
+// A day to log, from the calendar, the week's bars or the two buttons.
+function logDay(iso) {
+  if (iso === dayKey()) setDefaultDate()
+  else { $('#fDate').value = iso; dateUntouched = false }
+  followDate()
+}
+
 // Once loading is over and contract.json still isn't here, the split comes
 // from the tiers built into the app. It is still the right split, but the
 // member is told so, and to look before he seals it.
 function paintOvertimeWarning() {
-  if (CONTRACT?.overtime || $('#otWarn')) return
+  if (OWN() || CONTRACT?.overtime) return $('#otWarn')?.remove() // it came at the second try
+  if ($('#otWarn')) return
   $('.tally')?.after(el(`<p class="ot-warn" id="otWarn" role="status">${esc(t('otBuiltIn'))}</p>`))
 }
 
@@ -469,19 +605,37 @@ function showSheet() {
   const sheet = $('#sheet')
   if (sheet.hidden && !sheet.contains(document.activeElement)) sheetOpener = document.activeElement
   sheet.hidden = false
+  // From the top: a long sheet came back where the last one was left. It has
+  // to be on the screen for that, a hidden one keeps its place.
+  $('.sheet-panel').scrollTop = 0
+  $('.sheet-cancel').hidden = false
   document.body.style.overflow = 'hidden'
   $('#sheetTitle').focus({ preventScroll: true })
 }
 
 // A row marked info is there to be read, not picked: it is not a button, so a
 // tap on it doesn't close the sheet and VoiceOver doesn't offer it as one.
+//
+// A row with a head starts a block of rows that belong together (Settings); an
+// empty head only sets the block apart. value is what is set now.
 function openSheet(title, rows, onPick) {
   $('#sheetTitle').textContent = title
-  $('#sheetBody').innerHTML = rows.map((r, i) => `<${r.info ? 'div' : 'button'} class="sheet-row${r.on ? ' on' : ''}${r.danger ? ' danger' : ''}${r.info ? ' info' : ''}"${r.info ? '' : ` data-i="${i}" type="button"`}${r.on && !r.info ? ' aria-current="true"' : ''}>
+  const row = (r, i) => `<${r.info ? 'div' : 'button'} class="sheet-row${r.on ? ' on' : ''}${r.danger ? ' danger' : ''}${r.warn ? ' warn' : ''}${r.info ? ' info' : ''}"${r.info ? '' : ` data-i="${i}" type="button"`}${r.on && !r.info ? ' aria-current="true"' : ''}>
     ${r.swatch ? `<span class="swatch" style="background:${r.swatch}"></span>` : ''}
-    <span>${esc(r.label)}${r.sub ? `<span class="sub">${esc(r.sub)}</span>` : ''}</span>
-  </${r.info ? 'div' : 'button'}>`).join('')
+    ${r.icon ? `<i class="row-ic ${r.icon}" aria-hidden="true"></i>` : ''}
+    <span class="lbl"${r.zoom ? ` style="font-size:${r.zoom}"` : ''}>${esc(r.label)}${r.sub ? `<span class="sub">${esc(r.sub)}</span>` : ''}</span>
+    ${r.value ? `<span class="val">${esc(r.value)}</span>` : ''}
+  </${r.info ? 'div' : 'button'}>`
+  let block = false
+  const head = (r) => {
+    const html = `${block ? '</div>' : ''}${r.head ? `<h3 class="sheet-group">${esc(r.head)}</h3>` : ''}<div class="sheet-set">`
+    block = true
+    return html
+  }
+  $('#sheetBody').innerHTML = rows.map((r, i) => r.head != null ? head(r) : row(r, i)).join('') + (block ? '</div>' : '')
   showSheet()
+  // A question brings its own Cancel: one way out at the bottom is enough.
+  $('.sheet-cancel').hidden = rows.some((r) => r.act === 'no')
   $$('#sheetBody button.sheet-row').forEach((b) => b.addEventListener('click', () => {
     closeSheet(); onPick(rows[Number(b.dataset.i)])
   }))
@@ -489,22 +643,68 @@ function openSheet(title, rows, onPick) {
 // Same sheet, real inputs. prompt() was placeholder work — it can't do a date
 // picker, it can't be styled, and Safari lets people switch it off entirely,
 // which is exactly how a button ends up doing nothing at all.
-function openForm(title, fields, onSubmit) {
+//
+// A field can also be a choice (type 'choice', options [{ v, label }]): a row
+// of buttons, one pick. A field with `when: { id, test }` shows only while
+// the other field's value passes the test (an answer about money taken out
+// only once there is some). opts.submit names the button; opts.check gets
+// the values and returns what is wrong, if anything, and the sheet stays.
+function openForm(title, fields, onSubmit, opts = {}) {
   $('#sheetTitle').textContent = title
-  $('#sheetBody').innerHTML = `<form id="sheetForm" class="sform">
-    ${fields.map((f) => `<label class="sfield">
-      <span>${esc(f.label)}${f.required ? '' : ` <i>${t('fOptional')}</i>`}</span>
+  const opt = (f) => f.required ? '' : ` <i>${t('fOptional')}</i>`
+  const field = (f) => f.type === 'choice'
+    ? `<fieldset class="sfield schoice" data-f="${esc(f.id)}">
+      <legend>${esc(f.label)}</legend>
+      <div class="schoice-opts">${f.options.map((o) => `<label><input type="radio" name="${esc(f.id)}" value="${esc(o.v)}"${o.v === f.value ? ' checked' : ''}><span>${esc(o.label)}</span></label>`).join('')}</div>
+      ${f.hint ? `<small>${esc(f.hint)}</small>` : ''}
+    </fieldset>`
+    : `<label class="sfield" data-f="${esc(f.id)}">
+      <span>${esc(f.label)}${opt(f)}</span>
       <input type="${f.type}" name="${esc(f.id)}" ${f.value ? `value="${esc(f.value)}"` : ''}
              ${f.min ? `min="${esc(f.min)}"` : ''} ${f.max ? `max="${esc(f.max)}"` : ''}
+             ${f.step ? `step="${esc(f.step)}"` : ''} ${f.inputmode ? `inputmode="${esc(f.inputmode)}"` : ''}
              ${f.required ? 'required' : ''} ${f.type === 'text' ? 'autocomplete="off"' : ''}>
       ${f.err ? `<small class="err" role="alert">${esc(f.err)}</small>` : f.hint ? `<small>${esc(f.hint)}</small>` : ''}
-    </label>`).join('')}
-    <button type="submit" class="primary">${t('saveWord')}</button>
+    </label>`
+  // What the form is for: a lead line, then a line per point ("• ..."),
+  // drawn as a list so a point that wraps stays under its own bullet.
+  const intro = (s) => {
+    const [lead, ...pts] = String(s).split('\n')
+    return `<div class="sform-intro"><p>${esc(lead)}</p>${pts.length ? `<ul>${pts.map((p) => `<li>${esc(p.replace(/^•\s*/, ''))}</li>`).join('')}</ul>` : ''}</div>`
+  }
+  $('#sheetBody').innerHTML = `<form id="sheetForm" class="sform">
+    ${opts.intro ? intro(opts.intro) : ''}
+    ${fields.map(field).join('')}
+    <p class="sform-err" role="alert" hidden></p>
+    <button type="submit" class="primary">${esc(opts.submit ?? t('saveWord'))}</button>
   </form>`
+  const form = $('#sheetForm')
+  // A field out of sight is switched off too: the browser then neither checks
+  // it nor sends it, so a hidden answer is no answer.
+  const shown = () => {
+    for (const f of fields) {
+      if (!f.when) continue
+      const vals = Object.fromEntries(new FormData(form))
+      const box = form.querySelector(`[data-f="${f.id}"]`)
+      box.hidden = !(f.when.id in vals && f.when.test(vals[f.when.id]))
+      box.querySelectorAll('input').forEach((i) => { i.disabled = box.hidden })
+    }
+  }
+  if (fields.some((f) => f.when)) {
+    shown()
+    form.addEventListener('input', shown)
+    form.addEventListener('change', shown)
+  }
   showSheet()
-  $('#sheetForm').addEventListener('submit', (e) => {
+  form.addEventListener('submit', (e) => {
     e.preventDefault()
     const vals = Object.fromEntries(new FormData(e.target))
+    const wrong = opts.check?.(vals)
+    if (wrong) {
+      const p = form.querySelector('.sform-err')
+      p.textContent = wrong; p.hidden = false
+      return
+    }
     closeSheet()
     onSubmit(vals)
   })
@@ -527,12 +727,18 @@ function closeSheet() {
    platform. */
 
 function askConfirm(title, message, confirmLabel, danger = false) {
+  // What there is to read stands above the two answers, not inside one.
+  return ask(title, [
+    { info: true, label: message },
+    { act: 'yes', label: confirmLabel, danger },
+    { act: 'no', label: t('cancelWord') },
+  ])
+}
+
+function ask(title, rows) {
   return new Promise((resolve) => {
     let chose = false
-    openSheet(title, [
-      { act: 'yes', label: confirmLabel, sub: message, danger },
-      { act: 'no', label: t('cancelWord') },
-    ], (r) => { chose = true; resolve(r.act === 'yes') })
+    openSheet(title, rows, (r) => { chose = true; resolve(r.act === 'yes') })
     const sheet = $('#sheet')
     const watch = new MutationObserver(() => {
       if (sheet.hidden) { watch.disconnect(); if (!chose) resolve(false) }
@@ -558,9 +764,65 @@ function askWord(title, message, word) {
 }
 
 function tell(title, message) {
-  openSheet(title, [{ label: message }], () => {})
+  openSheet(title, [{ info: true, label: message }], () => {})
 }
+
+// A change that was kept nowhere (store.js) is always said, whichever one it
+// was: a card, a payday, a day taken off. After the sheet that is open, never
+// over it.
+let notKeptDue = null
+function sayNotKept() {
+  clearTimeout(notKeptDue)
+  notKeptDue = setTimeout(() => {
+    if ($('#sheet').hidden) tell(t('notKept'), t('notKeptSub'))
+    else sayNotKept()
+  }, 400)
+}
+addEventListener('unhandledrejection', (e) => {
+  if (!e.reason?.notKept) return
+  e.preventDefault()
+  sayNotKept()
+})
+
 $$('#sheet [data-close]').forEach((x) => x.addEventListener('click', closeSheet))
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet() })
+
+// The handle at the top is there to be pulled: the sheet goes with the thumb,
+// closes past a hand's width or at a flick, and springs back from less.
+{
+  const panel = $('.sheet-panel'), top = $('.sheet-top')
+  let from = null, moved = 0, trail = []
+  const settle = () => { panel.style.transition = panel.style.transform = '' }
+  top.addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary || e.button || e.target.closest('button')) return
+    from = e.clientY; moved = 0; trail = [[e.timeStamp, 0]]
+    panel.style.transition = ''
+    top.setPointerCapture(e.pointerId)
+  })
+  top.addEventListener('pointermove', (e) => {
+    if (from == null || !e.isPrimary) return
+    moved = Math.max(0, e.clientY - from)
+    trail.push([e.timeStamp, moved])
+    panel.style.transform = moved ? `translateY(${moved}px)` : ''
+  })
+  const drop = (e) => {
+    if (from == null) return
+    from = null
+    // A flick is how fast it went in the last tenth of a second. A thumb that
+    // rested before it let go did not flick.
+    const [at, y] = trail.find(([ms]) => e.timeStamp - ms < 100) ?? [0, moved]
+    const flick = (moved - y) / Math.max(1, e.timeStamp - at) > .4
+    const away = e.type === 'pointerup' && (moved > 120 || (moved > 30 && flick))
+    if (!moved) return
+    if (away) { closeSheet(); return settle() }
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return settle()
+    panel.style.transition = 'transform .18s ease-out'
+    panel.style.transform = 'translateY(0)'
+    setTimeout(() => { if (from == null) settle() }, 200)
+  }
+  top.addEventListener('pointerup', drop)
+  top.addEventListener('pointercancel', drop)
+}
 
 /* ---- skins ---- */
 
@@ -613,7 +875,31 @@ function applyTheme(id) {
   else delete document.documentElement.dataset.theme
   localStorage.setItem(THEME_KEY, id ?? '')
   placePunch(id)
+  // The phone draws its own clock and battery over the page: white on the
+  // dark skins, black on Sunlight, and Automatic really follows the phone.
+  nativePost({ type: 'look', value: id === 'sun' ? 'light' : id ? 'dark' : 'auto' })
 }
+const skinNow = () => migrateTheme(localStorage.getItem(THEME_KEY)) ?? 'shield'
+function skinName(th) {
+  const key = { '': 'skinNameAuto', america: 'skinNameAmerica', dark: 'skinNameDark', jobsite: 'skinNameJobsite', sun: 'skinNameSun', shield: 'skinNameShield' }
+  return th ? t(key[th.id] ?? '') || th.label : ''
+}
+
+/* ---- text size ----
+   For eyes that want bigger letters: everything on the page is measured in
+   rem, so one number makes all of it larger, buttons too. */
+const SIZE_KEY = 'ledger.size.v1'
+const SIZES = [{ id: 'm', pct: 100, k: 'sizeM' }, { id: 'l', pct: 112.5, k: 'sizeL' }, { id: 'xl', pct: 125, k: 'sizeXL' }]
+const sizeNow = () => SIZES.find((z) => z.id === localStorage.getItem(SIZE_KEY)) ?? SIZES[0]
+function applySize(id) {
+  localStorage.setItem(SIZE_KEY, id)
+  paintSize()
+}
+function paintSize() {
+  const { pct } = sizeNow()
+  document.documentElement.style.fontSize = pct === 100 ? '' : `${pct}%`
+}
+paintSize()
 
 // In the Shield skin the punch clock is a plate at the top of the Log tab.
 // In every other skin it stays where it has always been, at the head of the
@@ -650,6 +936,8 @@ function paintToday() {
   shownDay = dayKey()
   const d = new Date().toLocaleDateString(LOC(), inZone({ weekday: 'long', month: 'long', day: 'numeric' }))
   $('#todayLabel').textContent = zoneDiffers() ? `${d}\u00a0· ${zoneName().replace(/ /g, '\u00a0')}` : d
+  // A new day while the app stood open: the date in the box may be yesterday now.
+  paintWhen()
 }
 
 // The day type follows the date in the box (see daytype.js): a Saturday picks
@@ -687,7 +975,24 @@ function followDate() {
   paintHours()
   if (punchMeta) paintPunchReceipt()
   // The pay just changed under him: say why before the new numbers.
-  if (moved) announce(`${$('#dayHint').textContent} ${hoursSaid}`)
+  if (moved && !OWN()) announce(`${$('#dayHint').textContent} ${hoursSaid}`)
+}
+
+// The day a punch belongs to: "Monday, December 21".
+const punchDay = (p) => atLocal(dayKey(new Date(p.inAt))).toLocaleDateString(LOC(), inZone({ weekday: 'long', month: 'long', day: 'numeric' }))
+const notLogged = (p) => t('punchWaits', { d: punchDay(p) })
+
+// What a punch-out left in the form, from the punch itself, so it reads the
+// same when the app is opened again. A punch that rounds to no hours (a test,
+// a slip held past the minute) says so, or Log it refuses a day that looks
+// filled in. One from another day names it first: the date box alone is easily
+// missed, and today's work would be sealed under yesterday.
+function punchReceipt(p) {
+  const rounded = toHalfHour(p.exact)
+  return (dayKey(new Date(p.outAt)) === dayKey() ? '' : `<b>${esc(notLogged(p))}</b> `) +
+    t(rounded > 0 ? 'punchPrefill' : 'punchPrefillZero', { a: fmtClock(p.inAt), b: fmtClock(p.outAt), exact: p.exact.toFixed(1), rounded: hrs(rounded) }) +
+    (p.lunchWorked ? ` <b class="griev">${quiet(esc(t('grievClock')))}</b>` : '') +
+    ` <button type="button" class="linky" id="punchClear">${esc(t('punchClear'))}</button>`
 }
 
 // The punch-out receipt is about the day the punch was made. On any other
@@ -698,7 +1003,7 @@ function paintPunchReceipt() {
   if (!sum || !punchMeta) return
   const own = !!punchFor()
   sum.hidden = false
-  if (own) sum.innerHTML = punchReceipt
+  if (own) sum.innerHTML = punchReceipt(punchMeta)
   else {
     // A night shift belongs to the day it started and the day it ended.
     const a = dayKey(new Date(punchMeta.inAt)), b = dayKey(new Date(punchMeta.outAt))
@@ -722,6 +1027,7 @@ function paintPunchReceipt() {
 function paintDayHint(sug) {
   const hint = $('#dayHint')
   if (!hint) return
+  if (OWN()) { hint.hidden = true; hint.textContent = ''; return }
   const lines = []
   if (sug?.why) {
     const d = atLocal($('#fDate').value).toLocaleDateString(LOC(), inZone({ month: 'long', day: 'numeric' }))
@@ -754,24 +1060,48 @@ function rollDay(moveDate = true) {
   const f = $('#fDate')
   const next = moveDate ? rolledDate(f.value, dateUntouched) : f.value
   if (next !== f.value) { f.value = next; followDate() }
-  if (dayKey() !== shownDay) { paintToday(); paintEntries(); paintNotices(); paintCards() }
+  if (dayKey() !== shownDay) { paintToday(); paintEntries(); paintNotices(); paintCards(); paintPunchReceipt() }
 }
 
 function onResume() {
   if (document.visibilityState !== 'visible') return
   rollDay(!formInUse())
   if ($('#sheet').hidden) punchForgotCheck()
+  store.settle()
+}
+
+// The log would not open. Said in the place of the day's form, which is put
+// away: a form that looks ready and does nothing is how a day gets lost.
+// Settings stays, with Restore and Erase in it.
+function startFailed() {
+  const skin = migrateTheme(localStorage.getItem(THEME_KEY)) ?? 'shield'
+  if (skin) document.documentElement.dataset.theme = skin
+  initTitle()
+  paintToday()
+  $('#btnAddCert').hidden = true
+  for (const view of [$('#view-log'), $('#view-certs')]) {
+    for (const x of view.children) if (!x.matches('.vhead')) x.hidden = true
+    const box = el(`<div class="card pad start-failed" role="alert">
+      <h2>${esc(t('startFailed'))}</h2>
+      <p>${esc(t('startFailedSub'))}</p>
+      <button type="button" class="primary">${esc(t('tryAgain'))}</button>
+    </div>`)
+    $('button', box).addEventListener('click', () => location.reload())
+    view.append(box)
+  }
 }
 
 async function initLog() {
   // Settings first, before anything is read from storage: it holds Restore
   // and Erase, the only way back from a store this app can't read.
   $('#btnSettings').addEventListener('click', openSettings)
-  await initStorage()
+  try { await initStorage() } catch (err) { console.warn('start', err); return startFailed() }
   setDefaultDate()
   paintToday()
   $('#fDate').addEventListener('input', () => { dateUntouched = false; followDate() })
   $('#fDate').addEventListener('change', () => { dateUntouched = false; followDate() })
+  $('#dToday').addEventListener('click', () => logDay(dayKey()))
+  $('#dYesterday').addEventListener('click', () => logDay(addDays(dayKey(), -1)))
 
   // Your rate barely changes. Ask once, remember it, let it be corrected.
   const lastRate = localStorage.getItem(RATE_KEY)
@@ -798,27 +1128,42 @@ async function initLog() {
   // Our own contractor suggestions. The native datalist popup anchors to the
   // window rather than the field in embedded browsers, and phones render it
   // inconsistently — these chips sit under the field, in the skin, everywhere.
+  // While the field is empty the last three stand under it without a tap: most
+  // days are for the same contractor as the day before, and one thumb is enough.
   const cIn = $('#fContractor'), cSug = $('#contractorSug')
-  const paintSug = () => {
-    const q = cIn.value.trim().toLowerCase()
-    const hits = CONTRACTOR_SUG
+  paintSug = () => {
+    const q = cIn.value.trim().toLowerCase(), typing = document.activeElement === cIn
+    const hits = typing || !q ? CONTRACTOR_SUG
       .filter((c) => c.toLowerCase() !== q && (!q || c.toLowerCase().includes(q)))
-      .slice(0, 6)
+      .slice(0, typing ? 6 : 3) : []
     cSug.hidden = !hits.length
+    cSug.classList.toggle('idle', !typing)
     cSug.innerHTML = hits.map((c) => `<button type="button">${esc(c)}</button>`).join('')
-    $$('button', cSug).forEach((b) => b.addEventListener('mousedown', (ev) => {
-      ev.preventDefault() // keep the field focused; fire before blur
-      cIn.value = b.textContent
-      cSug.hidden = true
-    }))
+    $$('button', cSug).forEach((b) => {
+      b.addEventListener('mousedown', (ev) => ev.preventDefault()) // the field keeps its focus until the pick is in
+      b.addEventListener('click', () => {
+        cIn.value = b.textContent
+        // As if he had typed it: the form remembers it, and the chips go.
+        cIn.dispatchEvent(new Event('input', { bubbles: true }))
+        cIn.blur() // the name is whole, so the keyboard can go
+      })
+    })
   }
   cIn.addEventListener('focus', paintSug)
   cIn.addEventListener('input', paintSug)
-  cIn.addEventListener('blur', () => setTimeout(() => { cSug.hidden = true }, 150))
+  cIn.addEventListener('blur', () => setTimeout(paintSug, 150))
 
   $('#fNote').addEventListener('input', (e) => paintFlags(detectFlags(e.target.value)))
   syncNote()
   initTitle()
+  // A new install asks once who the log is for. A phone that ran the app
+  // before (it saved its skin on its first launch) or that holds a log is a
+  // union member's, and is never asked.
+  // Closing the question without an answer asks again next time.
+  if (localStorage.getItem(MODE_KEY) == null && (localStorage.getItem(THEME_KEY) != null || readLog().length)) {
+    localStorage.setItem(MODE_KEY, 'union')
+  }
+  const firstRun = localStorage.getItem(MODE_KEY) == null
   applyTheme(migrateTheme(localStorage.getItem(THEME_KEY)) ?? 'shield')
 
   $('#btnScale').addEventListener('click', () => {
@@ -839,15 +1184,16 @@ async function initLog() {
   $('#btnSave').addEventListener('click', save)
   $('#btnPunch').addEventListener('click', () => {
     navigator.vibrate?.(10)
-    // A new punch starts a new day: the last punch-out's receipt is stale now.
-    // It is kept aside for one case: this punch-in turns out to be a slip and
-    // is taken back, and then the punch-out that was waiting is still owed.
-    punchUndo = punchMeta ? { meta: punchMeta, html: punchReceipt, line: punchNoteLine, off: punchNoteOff } : null
-    $('#punchSummary').hidden = true
-    punchMeta = null
-    punchNoteLine = ''; punchNoteOff = false
-    setPunch({ inAt: new Date().toISOString() })
-    announce(t('punchedInSay', { t: fmtClock(new Date().toISOString()) }))
+    // A day punched out and not logged yet stays in the form, receipt and all,
+    // until he logs it or this shift is punched out.
+    if (punchMeta) paintPunchReceipt()
+    else $('#punchSummary').hidden = true
+    clockForm = null
+    const at = new Date().toISOString()
+    // Said once it is true: when the punch is kept, or when it is not.
+    setPunch({ inAt: at }).then(
+      () => announce(t('punchedInSay', { t: fmtClock(at) })),
+      () => tell(t('punchNotSaved'), t('punchNotSavedSub', { t: fmtClock(at) })))
   })
   $('#btnPunchOut').addEventListener('click', () => {
     // A second landing in the same instant, after the first already ended it.
@@ -864,14 +1210,9 @@ async function initLog() {
     if (onFor >= 0 && onFor < 60000) {
       setPunch(null)
       const sum = $('#punchSummary')
-      // The punch-out that was waiting to be logged when the slip happened
-      // goes back exactly as it was, receipt and all, under the line that
-      // says the slip was taken back.
-      if (punchUndo) {
-        punchMeta = punchUndo.meta
-        punchReceipt = punchUndo.html
-        punchNoteLine = punchUndo.line ?? ''; punchNoteOff = punchUndo.off ?? false
-        punchUndo = null
+      // A punch-out still waiting to be logged keeps its receipt, under the
+      // line that says the slip was taken back.
+      if (punchMeta) {
         paintPunchReceipt()
         sum.innerHTML = `${esc(t('punchUndone'))}<br>${sum.innerHTML}`
       } else sum.textContent = t('punchUndone')
@@ -881,10 +1222,21 @@ async function initLog() {
     }
     punchOutFlow(new Date().toISOString())
   })
+  $('#punchSummary').addEventListener('click', (e) => { if (e.target.closest('#punchClear')) clearPunch() })
   clearInterval(punchTimer)
   if (PUNCH) punchTimer = setInterval(paintPunch, 1000)
   paintPunch()
-  punchForgotCheck()
+  // The form as it was when the app closed, and the lunch question if that is
+  // where it closed: the day ends when he tapped Punch out, not now.
+  if (WAITING.length) showWaiting()
+  else if (PUNCH && clockForm) fillForm(clockForm)
+  if (PUNCH?.outAt) punchOutFlow(PUNCH.outAt)
+  else punchForgotCheck()
+  // Kept a moment after every change, and at once when the app goes out of
+  // sight: from there a phone may close it without another word.
+  for (const ev of ['input', 'change', 'click']) document.addEventListener(ev, () => { clearTimeout(keepDue); keepDue = setTimeout(keepForm, 400) })
+  document.addEventListener('visibilitychange', () => { if (document.hidden) keepForm() })
+  addEventListener('pagehide', keepForm)
   document.addEventListener('visibilitychange', onResume)
   addEventListener('pageshow', (e) => { if (e.persisted) onResume() })
   // A screen left on across midnight never comes back from anywhere: once a
@@ -917,6 +1269,7 @@ async function initLog() {
     try { syncNativeCertAlerts() } catch { /* dormant */ }
   }))
   paintEntries()
+  if (firstRun) pickMode(true)
 }
 
 // The note box grows to fit what is in it, so nothing he typed and nothing
@@ -1007,8 +1360,11 @@ async function sealDay() {
   clearRefusal()
 
   const s = daySplit()
-  const rate = Number($('#fRate').value) || 0
+  const rate = rateTyped()
   if (rate > 0) localStorage.setItem(RATE_KEY, String(rate))
+  // The punch for this date: the one in the form, or another that waits for
+  // this very day.
+  const punch = punchFor(date) ?? WAITING.map((w) => w.punch).findLast((p) => punchFor(date, p)) ?? null
 
   try {
     await appendEntry({
@@ -1019,9 +1375,7 @@ async function sealDay() {
       rate: rate || null,
       gross: grossOf(s, rate),
       note: $('#fNote').value.trim(),
-      // The punch for this date: the one waiting, or the one a new Punch in
-      // put aside while this day's form was still on the screen.
-      punch: punchFor(date) ?? punchFor(date, punchUndo?.meta),
+      punch,
       shortDay: shortDayRecord(SHORT, dayType),
     })
   } catch {
@@ -1029,8 +1383,13 @@ async function sealDay() {
     refuse('sealFailed', 'notSavedBtn')
     return false
   }
+  // That punch waits no more. One from another day does, and what the form
+  // held was not about its day: it is filled in from its punch again.
+  const waited = PUNCH || WAITING.length
+  for (const w of WAITING) if (w.punch === punchMeta) w.form = null
+  WAITING = WAITING.filter((w) => w.punch !== punch)
+  clockForm = null
   punchMeta = null
-  punchUndo = null
   formTouchedAt = 0
   punchNoteLine = ''; punchNoteOff = false
   SHORT = null
@@ -1050,10 +1409,16 @@ async function sealDay() {
   setDefaultDate()
   dayTypeByHand = false
   total = 8; hoursUntouched = true; followDate(); paintFlags([])
-  $('#saveHint').textContent = t('sealedHint')
+  // The next one waiting takes the form, and says so where he is looking.
+  showWaiting()
+  const next = punchMeta ? notLogged(punchMeta) : ''
+  $('#saveHint').textContent = next || t('sealedHint')
+  // Not kept, it changes nothing: a day that is logged is not asked for again
+  // (initStorage).
+  if (waited) saveWaiting().catch(() => {})
   paintEntries()
   // Last, so the fresh day's hours don't talk over it.
-  announce(t('sealedDone'))
+  announce(t('sealedDone') + (next && `. ${next}`))
   return true
 }
 
@@ -1116,8 +1481,8 @@ function clearRefusal() {
   hint.textContent = t('sealedHint')
 }
 
-function paintEntries() {
-  const log = readLog()
+// The union top card: hours this plan year and the pension fund's floors.
+function paintPlanYear() {
   const py = planYearOf()
   const inYear = activeLog().filter((e) => inPlanYear(e.date, py))
   const banked = inYear.reduce((s, e) => s + e.st + e.ot + (e.dt ?? 0), 0)
@@ -1125,7 +1490,7 @@ function paintEntries() {
   const daysIn = distinctDays(inYear)
 
   $('#bankedHours').textContent = hrs(banked)
-  $('#bankedSub').innerHTML = t('bankedSub', { a: py, b: py + 1 }) +
+  $('#bankedSub').innerHTML = t('bankedSub', { a: py, b: py + 1 }).replace(/\d+–\d+/, '<span class="whole">$&</span>') +
     (earned ? ` · <b>${usd(earned)}</b> ${t('gross')}` : '')
 
   // The Fox Valley pension plan (Locals 582 and 1035) counts a plan year
@@ -1140,13 +1505,94 @@ function paintEntries() {
     : banked < 500 ? t('meterMid', { m: hrs(500 - banked) })
     : t('meterOver', { d: daysIn, s: daysIn === 1 ? '' : 's' }))
     + ` <button type="button" class="linky" id="bisWhat">${t('bisWhat')}</button>`
+  paintWeekPair()
   $('#bisWhat').addEventListener('click', () => openSheet(t('bisTitle'), [
-    { label: t('bis1'), sub: t('bis1Sub') },
-    { label: t('bis2'), sub: t('bis2Sub') },
-    { label: t('bis3'), sub: t('bis3Sub') },
+    { info: true, label: t('bis1'), sub: t('bis1Sub') },
+    { info: true, label: t('bis2'), sub: t('bis2Sub') },
+    { info: true, label: t('bis3'), sub: t('bis3Sub') },
   ], () => {}))
+}
+
+// A date on one line: "Dec 20 – Dec 26" breaks at its dash or not at all.
+const oneLineDate = (k) => new Date(k + 'T12:00:00').toLocaleDateString(LOC(), { month: 'short', day: 'numeric' }).replace(/\s/g, '\u00a0')
+
+// The union card counts the plan year. What a paycheck is held against is the
+// week, so this week and the one before it stand under it, Sunday to Saturday.
+function paintWeekPair() {
+  const box = $('#weekPair'), log = activeLog()
+  const now = weekTotals(log, dayKey(), 'none'), last = weekTotals(log, addDays(now.start, -7), 'none')
+  box.hidden = !now.hours && !last.hours
+  box.innerHTML = [[now, 'tsThisWeek'], [last, 'tsLastWeek']].map(([w, k]) => `<div><span class="wk-k">${esc(t(k))}</span>
+    <b class="wk-v">${hrs(w.hours)}<i> h</i></b><span class="wk-d">${esc(t('weekSub', { a: oneLineDate(w.start), b: oneLineDate(w.end) }))}</span></div>`).join('')
+}
+
+// Just my own hours: the top card is this week, Sunday to Saturday: a bar for
+// each day, the pay so far, and how far it is from overtime under his rule
+// (week.js).
+function paintWeek() {
+  const rule = ownRules().ot, log = activeLog()
+  const w = weekTotals(log, dayKey(), rule)
+  $('#bankedHours').textContent = hrs(w.hours)
+  $('#bankedSub').innerHTML = `<span class="wk-when">${esc(t('weekSub', { a: oneLineDate(w.start), b: oneLineDate(w.end) }))}</span>` +
+    (w.pay ? ` <span class="wk-pay"><b>${usd(w.pay)}</b> ${t('gross')}</span>` : '')
+  paintBars(weekDays(log, dayKey(), rule))
+  // The line under the bars fills to 40 hours: it means something only to a
+  // man whose overtime starts there.
+  $('#meterFill').parentElement.hidden = rule !== 'week40' || !log.length
+  $('#meterFill').style.width = Math.min(100, (w.hours / 40) * 100) + '%'
+  const one = (n) => hrs(n) === '1'
+  // Last week is the one a paycheck usually covers: its hours and overtime
+  // stay in sight after Sunday turns the card over.
+  const last = rule === 'week40' ? weekTotals(log, addDays(w.start, -7), rule) : null
+  $('#meterNote').innerHTML = !log.length ? esc(t('ownStart')) : (rule === 'week40'
+    ? (w.ot > 0
+      ? t(w.extra == null ? (one(w.ot) ? 'weekOverNoRateOne' : 'weekOverNoRate') : (one(w.ot) ? 'weekOverOne' : 'weekOver'), { o: hrs(w.ot), p: w.extra == null ? '' : usd(w.extra) })
+      : t(one(40 - w.hours) ? 'weekLeftOne' : 'weekLeft', { n: hrs(40 - w.hours) }))
+    : t(rule === 'day8' ? 'weekDay8' : 'weekNone'))
+    + (last?.hours ? `<span class="wk-last">${t(last.ot > 0 ? 'weekLastOt' : 'weekLast', { h: hrs(last.hours), o: hrs(last.ot) })}</span>` : '')
+    + leaveLine()
+  // What he can do with his weeks, once there is a day in them.
+  const acts = $('#ownActs'), place = ownPlace()
+  acts.hidden = !log.length
+  acts.innerHTML = `
+    <button type="button" id="tsWhat"><span class="act-c" aria-hidden="true"><i class="ic-send"></i></span><span>${esc(t('tsLink'))}</span></button>
+    <button type="button" id="pcWhat"><span class="act-c" aria-hidden="true"><i class="ic-pay"></i></span><span>${esc(t('pcLink'))}</span></button>
+    <button type="button" id="rulesWhat"><span class="act-c" aria-hidden="true"><i class="ic-ot"></i></span><span>${esc(t('otRow'))}</span></button>
+    ${place === 'out' ? '' : `<button type="button" id="leaveWhat"${place ? '' : ' class="ask"'}><span class="act-c" aria-hidden="true"><i class="ic-leave"></i></span><span>${esc(t('leaveTitle'))}${place ? '' : `<span class="sr-only">. ${esc(t('placeSet'))}</span>`}</span></button>`}`
+  $('#rulesWhat').addEventListener('click', pickOt)
+  $('#tsWhat').addEventListener('click', sendTimesheet)
+  $('#pcWhat').addEventListener('click', () => openPaycheck())
+  $('#leaveWhat')?.addEventListener('click', showLeave)
+}
+
+// Seven bars that stay in place, so a day that was just logged grows in front
+// of him. The tallest is his longest day, and never less than ten hours: eight
+// hours always look like a day, and one short day does not fill the card.
+function paintBars(days) {
+  const box = $('#weekBars'), today = dayKey()
+  if (box.children.length !== 7) {
+    box.innerHTML = days.map(() => '<button type="button" class="wb"><span class="wb-n"></span><span class="wb-b"><i></i></span><span class="wb-d"></span></button>').join('')
+    $$('.wb', box).forEach((b) => b.addEventListener('click', () => openDay(b.dataset.iso)))
+  }
+  const top = Math.max(10, ...days.map((d) => d.hours))
+  days.forEach((d, i) => {
+    const b = box.children[i], date = new Date(d.date + 'T12:00:00')
+    b.dataset.iso = d.date
+    b.className = `wb${d.hours ? ' has' : ''}${d.date === today ? ' today' : ''}${d.date > today ? ' next' : ''}`
+    b.style.setProperty('--h', `${+(d.hours / top * 100).toFixed(2)}%`)
+    b.style.setProperty('--o', `${d.hours ? +(d.ot / d.hours * 100).toFixed(2) : 0}%`)
+    $('.wb-n', b).textContent = d.hours ? hrs(d.hours) : ''
+    $('.wb-d', b).textContent = date.toLocaleDateString(LOC(), { weekday: 'narrow' })
+    b.setAttribute('aria-label', `${date.toLocaleDateString(LOC(), { weekday: 'long', month: 'long', day: 'numeric' })}: ${!d.hours ? t('calNothing') : d.hours === 1 ? t('hourWorkedSay') : t('calHours', { h: hrs(d.hours) })}`)
+  })
+}
+
+function paintEntries() {
+  const log = readLog()
+  if (OWN()) paintWeek(); else paintPlanYear()
 
   CONTRACTOR_SUG = [...new Set(activeLog().map((e) => e.contractor).filter(Boolean))]
+  paintSug()
 
   paintCalendar()
   paintBackupState()
@@ -1160,7 +1606,7 @@ function paintEntries() {
   // contractor's name and it is never cut off: the day, who it was for, the
   // hours and pay in words, his note, then the seal. A reference in a note
   // (an article, the agreement) is drawn grey; the stored note is only read.
-  list.innerHTML = activeLog().slice(0, 30).map((e) => {
+  const dayCard = (e) => {
     // A day 1.0 sealed with a blank date says so, instead of NaN.
     const d = new Date(e.date + 'T12:00:00')
     const dated = !isNaN(d)
@@ -1170,19 +1616,21 @@ function paintEntries() {
       e.st + e.ot + (e.dt ?? 0) === 1 ? t('hourWorkedSay') : t('hoursWorkedSay', { h: hrs(e.st + e.ot + (e.dt ?? 0)) }),
       e.ot ? `<span class="ot">${t('otSay', { h: hrs(e.ot) })}</span>` : '',
       e.dt ? `<span class="dt">${t('dtSay', { h: hrs(e.dt) })}</span>` : '',
-    ].filter(Boolean).join(' · ')
+    ].filter(Boolean).join('<span class="lh-dot"> · </span>')
+    const sealed = new Date(e.loggedAt), year = sealed.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }
     return `<div class="log-day">
       <div class="log-when"><span class="lw-line">${esc(when)}</span><span class="lw-block" aria-hidden="true"><span class="ld-dow">${esc(part({ weekday: 'short' }))}</span><b class="ld-day">${dated ? d.getDate() : '?'}</b><span class="ld-mon">${esc(part({ month: 'short' }))}</span></span></div>
-      <div class="log-co">${esc(e.contractor || t('noContractor'))}</div>
+      <div class="log-co">${esc(e.contractor || t(OWN() ? 'ownNoJob' : 'noContractor'))}</div>
       <div class="log-hrs"><span class="lh-w">${worked}</span>${e.gross ? `<span class="gr">${usd(e.gross)}</span>` : ''}</div>
       ${e.note ? `<div class="log-note">${quiet(esc(e.note))}</div>` : ''}
       ${e.flags?.length ? `<div class="flags">${e.flags.map((f) => `<span class="chip">${esc(flagText(f))}</span>`).join('')}</div>` : ''}
       ${e.flags?.some((f) => f.id === 'short' || f.id === 'lunch') && inGrievanceWindow(e.date)
         ? `<p class="griev">${quiet(esc(t('grievClock')))}</p>` : ''}
-      <div class="log-meta">${e.punch ? `${fmtClock(e.punch.inAt)}–${fmtClock(e.punch.outAt)} · ` : ''}${t('sealedAt')} ${new Date(e.loggedAt).toLocaleString(LOC(), inZone())} · ${esc(String(e.hash).slice(0, 12))}</div>
+      <div class="log-meta">${e.punch ? `<span class="lm-punch">${fmtClock(e.punch.inAt)}–${fmtClock(e.punch.outAt)}</span>` : ''}<span>${t('sealedAt')} ${sealed.toLocaleString(LOC(), inZone({ month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', ...year }))}</span><span class="lm-dot"> · </span><span class="lm-hash">${esc(String(e.hash).slice(0, 12))}</span></div>
       <button type="button" class="log-x" data-void="${esc(e.hash)}" aria-label="${t('voidTitle')}">&times;</button>
     </div>`
-  }).join('')
+  }
+  list.innerHTML = OWN() ? weekGroups(dayCard) : activeLog().slice(0, 30).map(dayCard).join('')
 
   // A void can't be taken back, so the × asks and only the red button removes:
   // a thumb that lands on the day to read it must not take it off his totals.
@@ -1191,9 +1639,26 @@ function paintEntries() {
     if (!e) return
     const d = new Date(e.date + 'T12:00:00')
     const when = isNaN(d) ? t('noDate') : d.toLocaleDateString(LOC(), { weekday: 'short', month: 'short', day: 'numeric' })
-    const day = `${when} · ${e.contractor || t('noContractor')} · ${hrs(e.st + e.ot + (e.dt ?? 0))}h`
+    const day = `${when} · ${e.contractor || t(OWN() ? 'ownNoJob' : 'noContractor')} · ${hrs(e.st + e.ot + (e.dt ?? 0))}h`
     if (await askConfirm(t('voidTitle'), `${day}. ${t('voidSub')}`, t('voidGo'), true)) await voidEntry(e.hash)
   }))
+}
+
+// Just my own hours: the days stand in the week a paycheck covers, under that
+// week's hours and pay by his rule. The two newest have names, the rest dates.
+function weekGroups(dayCard) {
+  const log = activeLog(), rule = ownRules().ot, now = weekStart(dayKey())
+  return byWeek(log).map(({ start, days }) => {
+    if (!start) return `<section class="card wk"><header class="wk-top"><h3>${esc(t('noDate'))}</h3></header>${days.map(dayCard).join('')}</section>`
+    const w = weekTotals(log, start, rule)
+    const range = t('weekSub', { a: oneLineDate(w.start), b: oneLineDate(w.end) })
+    const name = start === now ? t('tsThisWeek') : start === addDays(now, -7) ? t('tsLastWeek') : ''
+    return `<section class="card wk"><header class="wk-top">
+      <h3>${esc(name || range)}</h3>${name ? `<span class="wk-range">${esc(range)}</span>` : ''}
+      <span class="wk-sum"><b>${hrs(w.hours)} h</b>${w.pay ? ` <b class="gr">${usd(w.pay)}</b>` : ''}</span>
+      ${w.ot > 0 ? `<span class="wk-ot">${esc(t('otSay', { h: hrs(w.ot) }))}</span>` : ''}
+    </header>${days.map(dayCard).join('')}</section>`
+  }).join('')
 }
 
 /* ============================ short day ============================ */
@@ -1239,6 +1704,7 @@ const punchFor = (date, meta = punchMeta) => (meta && [dayKey(new Date(meta.inAt
 function paintShort() {
   const box = $('#shortBox')
   if (!box) return
+  if (OWN()) { box.hidden = true; SHORT = null; return }
   const j = SHORT ? judge(SHORT.id, SHORT.worked, SHORT.logged, dayType) : null
   // The floor was taken and the day no longer sits on it: the day type
   // changed to one it doesn't cover (¶1 on a Saturday), or something has
@@ -1328,13 +1794,14 @@ function askShort() {
 // hour early and quietly eat the OT they're owed. "Worked through it" keeps the
 // time in the day, writes the claim into the note, and flags the entry.
 
-let PUNCH = null          // { inAt: ISO } while on the clock
+let PUNCH = null          // { inAt: ISO } while on the clock, and outAt while its lunch question is open
 let punchTimer = null
-let punchMeta = null      // consumed by save(): { inAt, outAt, exact, lunchWorked }
-let punchUndo = null      // the waiting punch-out a new Punch in put aside: { meta, html }
-let punchReceipt = ''     // what the last punch-out's receipt says, to show again
+let WAITING = []          // punched out and not logged yet, oldest first: { punch, form }
+let punchMeta = null      // the one in the form, sealed with its day: { inAt, outAt, exact, lunchWorked }
 let punchNoteLine = ''    // the lunch line that punch-out wrote into the note
 let punchNoteOff = false  // that line was taken out of the note for another date
+let clockForm = null      // the form while on the clock, when no punch-out waits in it
+let keepDue = null
 
 const fmtClock = (iso) => new Date(iso).toLocaleTimeString(LOC(), inZone({ hour: 'numeric', minute: '2-digit' }))
 
@@ -1358,27 +1825,173 @@ function paintPunch() {
       out.setAttribute('aria-label', clock)
       out.innerHTML = [...clock].map((c) => (c === ':' ? '<i class="c">:</i>' : `<i>${c}</i>`)).join('')
     }
-    $('#punchSince').textContent = t('punchSince', { t: fmtClock(PUNCH.inAt) })
+    $('#punchSince').textContent = t('punchSince', { t: fmtClock(PUNCH.inAt).replace(/\s/g, '\u00a0') })  // 12:27 AM on one line
     // The Shield skin's red ring is the shift: empty at punch-in, closed at 8 hours.
     const arc = $('.shield.live .s-arc')
     if (arc) arc.setAttribute('stroke-dasharray', `${(Math.max(0, Math.min(1, el / (8 * 3600))) * 326.73).toFixed(1)} 326.73`)
   }
 }
 
-async function setPunch(v) {
+function showPunch(v) {
   PUNCH = v
-  await store.setMeta('punch', v)
   clearInterval(punchTimer)
   if (PUNCH) punchTimer = setInterval(paintPunch, 1000)
   paintPunch()
 }
 
+// On the screen with the tap, whatever the database is doing. A punch-in that
+// could be kept nowhere is taken back: a clock that runs now and is gone
+// tomorrow costs him the day.
+async function setPunch(v) {
+  showPunch(v)
+  try { await store.setMeta('punch', v) } catch (err) {
+    if (v && PUNCH === v) showPunch(null)
+    throw err
+  }
+}
+
+/* ---- until the day is logged ----
+   A punch-out used to live only in the form. The phone closes an app that has
+   been in his pocket for a while, and a day punched out at 3:30 and not logged
+   by evening came back as the form's own 8 hours: his times were gone. So
+   everything between the punch-out and Log it is kept beside the log, and
+   closing the app changes nothing on the screen. */
+
+const FRESH = { date: null, type: null, total: null, note: '', line: '', off: false, short: null, shortLine: '' }
+
+// null is the form's own default, which goes on following the calendar.
+const readForm = () => ({
+  date: dateUntouched ? null : $('#fDate').value,
+  type: dayTypeByHand ? dayType : null,
+  total: hoursUntouched ? null : total,
+  who: $('#fContractor').value, rate: $('#fRate').value, note: $('#fNote').value,
+  line: punchNoteLine, off: punchNoteOff, short: SHORT, shortLine: shortNoteLine,
+})
+
+function fillForm(f) {
+  // Words still on their way from the mic belong to the form that leaves.
+  stopMic()
+  setDefaultDate()
+  if (f.date != null) { $('#fDate').value = f.date; dateUntouched = false }
+  hoursUntouched = f.total == null
+  total = f.total ?? 8
+  SHORT = null
+  dayTypeByHand = f.type != null
+  if (dayTypeByHand) setDayType(f.type)
+  SHORT = f.short
+  shortNoteLine = f.shortLine
+  punchNoteLine = f.line; punchNoteOff = f.off
+  if (f.who != null) $('#fContractor').value = f.who
+  paintSug()
+  if (f.rate) $('#fRate').value = f.rate
+  $('#fNote').value = f.note
+  followDate()
+  paintFlags(detectFlags($('#fNote').value))
+}
+
+const saveWaiting = () => store.setMeta('waiting', { punches: WAITING, clock: PUNCH && { of: PUNCH.inAt, form: clockForm } })
+
+// Said nowhere when it fails: what he sees is still on the screen, and the
+// punch itself does say it (punchedOut).
+function keepForm() {
+  clearTimeout(keepDue)
+  const w = WAITING.find((x) => x.punch === punchMeta), form = readForm()
+  if (!w && !PUNCH) return
+  if (JSON.stringify(form) === JSON.stringify(w ? w.form : clockForm)) return
+  if (w) w.form = form
+  else clockForm = form
+  saveWaiting().catch(() => {})
+}
+
+// The newest day not logged yet, back in the form as he left it.
+function showWaiting() {
+  const w = WAITING.at(-1)
+  if (!w) return
+  punchMeta = w.punch
+  fillForm(w.form ?? punchedForm(w.punch))
+}
+
+// The way out of a punch he doesn't want: a test, a wrong tap. Asked first,
+// because its times are written down nowhere else. The lines it wrote leave
+// the note, his own words stay, and a day with words in it is not swapped for
+// the next one waiting.
+async function clearPunch() {
+  const p = punchMeta
+  if (!(await askConfirm(t('punchClearQ'), t('punchClearSub', { d: punchDay(p), a: fmtClock(p.inAt), b: fmtClock(p.outAt) }), t('punchClearGo'), true))) return
+  let note = $('#fNote').value
+  for (const line of [punchNoteLine, shortNoteLine]) if (line && note.includes(line)) note = note.replace(line, '').replace(/\s{2,}/g, ' ').trim()
+  WAITING = WAITING.filter((w) => w.punch !== p)
+  punchMeta = null
+  $('#punchSummary').hidden = true
+  fillForm({ ...FRESH, note })
+  if (!note) showWaiting()
+  await saveWaiting()
+}
+
+// The lunch question, asked again at the next start if the app was closed on
+// it: the time of the tap is kept until it is answered. Closed by him without
+// an answer, he is still on the clock.
+function askLunch(outISO, title, rows, onPick) {
+  const { inAt, outAt } = PUNCH, sheet = $('#sheet')
+  store.setMeta('punch', { inAt, outAt: outISO }).catch(() => {})
+  openSheet(title, outAt ? [{ info: true, label: t('punchOutAgain', { t: fmtClock(outAt) }) }, ...rows] : rows, onPick)
+  const watch = new MutationObserver(() => {
+    if (!sheet.hidden) return
+    watch.disconnect()
+    if (PUNCH?.inAt !== inAt) return
+    showPunch({ inAt })
+    store.setMeta('punch', { inAt }).catch(() => {})
+  })
+  watch.observe(sheet, { attributes: true, attributeFilter: ['hidden'] })
+}
+
+// Just my own hours: lunch goes by his rule (Settings, Lunch), with no
+// claim, no floor and no short-day question. The hours round to the half
+// hour like the union's, and the punch is kept with the day the same way.
+function ownPunchOut(inAt, outISO) {
+  // lunch: the unpaid minutes that come off, 0 for none.
+  const finish = (lunch) => {
+    const span = Math.max(0, (new Date(outISO) - new Date(inAt)) / 3.6e6)
+    const exact = +Math.max(0, span - lunch / 60).toFixed(2)
+    return punchedOut({ inAt, outAt: outISO, exact, lunchWorked: false })
+  }
+  const { lunch: rule, lunchMin: mine } = ownRules()
+  if (rule !== 'ask') return finish(rule === 'deduct' ? mine : 0)
+  // Half an hour and an hour are the usual ones; a length he typed before is
+  // offered again, and any other is typed in.
+  askLunch(outISO, t('ownLunchQ'), [
+    { act: 'took', m: 30, label: t('ownLunchTook'), sub: t('ownLunchTookSub') },
+    { act: 'hour', m: 60, label: t('ownLunchHour'), sub: t('ownLunchHourSub') },
+    ...(mine !== 30 && mine !== 60 ? [{ act: 'mine', m: mine, label: t('ownLunchMine', { m: mine }), sub: t('ownLunchMineSub', { m: mine }) }] : []),
+    { act: 'other', label: t('ownLunchOther'), sub: t('ownLunchOtherSub') },
+    { act: 'none', m: 0, label: t('ownLunchNone'), sub: t('ownLunchNoneSub') },
+  ], (r) => {
+    if (r.act !== 'other') return finish(r.m)
+    // An empty box: 30 and his own length were just passed over.
+    askLunchMinutes(t('ownLunchLenQ'), t('ownLunchGo'), (m) => { setOwnRules({ lunchMin: m }); finish(m) }, '')
+  })
+}
+
+// How many minutes his unpaid lunch was (or is, for the Settings rule). A
+// text box with a number pad, like the paycheck's: the range is said by
+// Ledger in his language, not by the browser in the phone's.
+function askLunchMinutes(title, submit, then, prefill = ownRules().lunchMin) {
+  openForm(title, [{
+    id: 'm', label: t('ownLunchMinLabel'), type: 'text', inputmode: 'numeric',
+    value: String(prefill), required: true, hint: t('ownLunchMinHint'),
+  }], (v) => then(Number(v.m)), {
+    submit,
+    check: (v) => (lunchMinOk(Number(v.m)) ? null : t('ownLunchBad', { lo: LUNCH_MIN.min, hi: LUNCH_MIN.max })),
+  })
+}
+
 function punchOutFlow(outISO) {
   const inAt = PUNCH.inAt
-  openSheet(t('lunchQ'), [
+  if (OWN()) return ownPunchOut(inAt, outISO)
+  askLunch(outISO, t('lunchQ'), [
     { act: 'took', label: t('lunchTook'), sub: t('lunchTookSub') },
     { act: 'worked', label: t('lunchWorkedL'), sub: t('lunchWorkedSub') },
-  ], async (r) => {
+  ], (r) => {
     const lunchWorked = r.act === 'worked'
     const span = (new Date(outISO) - new Date(inAt)) / 3.6e6
     // Art. 15 P7: a day worked through the eating period "shall nevertheless
@@ -1388,42 +2001,46 @@ function punchOutFlow(outISO) {
     // full shift, and the short-day check below handles the rest. The hours
     // are what was worked, down to none (showup.js): a made-up half hour here
     // would be sealed as time worked and judged under the wrong paragraph.
-    const { exact, total: rounded } = punchHours(span, lunchWorked)
-
-    total = rounded
-    hoursUntouched = false
-    SHORT = null
-    // The work date is the day the shift started in the log's zone, so a night
-    // shift that punches in at 10 pm belongs to that evening, not the morning
-    // after.
-    $('#fDate').value = dayKey(new Date(inAt))
-    dateUntouched = false
-    punchNoteLine = ''
-    punchNoteOff = false
-    if (lunchWorked) {
-      // The note says what the clock showed, and names the 8.5 floor only on
-      // the day it lifted. The line is kept, so it can leave the note on a
-      // date this punch does not belong to (paintPunchReceipt).
-      const c = lunchClaim(span)
-      const n = $('#fNote')
-      punchNoteLine = t(c.floor ? 'lunchNoteFloor' : 'lunchNote', { h: c.clock.toFixed(1) })
-      n.value = (n.value ? n.value.trim() + ' ' : '') + punchNoteLine
-      paintFlags(detectFlags(n.value))
-    }
-    punchMeta = { inAt, outAt: outISO, exact, lunchWorked }
-    punchUndo = null
-    followDate()
-    if (rounded < 8) askShort()
-    const sum = $('#punchSummary')
-    sum.hidden = false
-    announce(rounded === 1 ? t('punchedOutSayOne') : t('punchedOutSay', { h: hrs(rounded) }))
-    // A punch that rounds to no hours (a test, a slip held past the minute)
-    // says so, or Log it refuses a day that looks filled in.
-    punchReceipt = t(rounded > 0 ? 'punchPrefill' : 'punchPrefillZero', { a: fmtClock(inAt), b: fmtClock(outISO), exact: exact.toFixed(1), rounded: hrs(rounded) }) +
-      (lunchWorked ? ` <b class="griev">${quiet(esc(t('grievClock')))}</b>` : '')
-    sum.innerHTML = punchReceipt
-    await setPunch(null)
+    const { exact } = punchHours(span, lunchWorked)
+    return punchedOut({ inAt, outAt: outISO, exact, lunchWorked })
   })
+}
+
+// The form a punch-out fills in.
+function punchedForm(p) {
+  let line = ''
+  if (p.lunchWorked) {
+    // The note says what the clock showed, and names the 8.5 floor only on
+    // the day it lifted. The line is kept, so it can leave the note on a
+    // date this punch does not belong to (paintPunchReceipt).
+    const span = (new Date(p.outAt) - new Date(p.inAt)) / 3.6e6
+    const c = lunchClaim(span)
+    line = t(c.floor ? 'lunchNoteFloor' : 'lunchNote', { h: c.clock.toFixed(1) })
+  }
+  // The work date is the day the shift started in the log's zone, so a night
+  // shift that punches in at 10 pm belongs to that evening, not the morning
+  // after.
+  return { ...FRESH, date: dayKey(new Date(p.inAt)), total: toHalfHour(p.exact), note: line, line }
+}
+
+// Both lunch questions end here. What he wrote and the day type he tapped
+// while on the clock are this day's. An earlier day still in the form takes
+// its own along, and comes back once this one is logged.
+async function punchedOut(punch) {
+  const early = WAITING.find((w) => w.punch === punchMeta)
+  if (early) early.form = readForm()
+  const mine = early ? FRESH : readForm()
+  const f = punchedForm(punch), rounded = f.total
+  punchMeta = punch
+  fillForm({ ...f, type: mine.type, note: [mine.note.trim(), f.line].filter(Boolean).join(' ') })
+  WAITING.push({ punch, form: readForm() })
+  showPunch(null)
+  if (rounded < 8 && !OWN()) askShort()
+  announce(rounded === 1 ? t('punchedOutSayOne') : t('punchedOutSay', { h: hrs(rounded) }))
+  // Kept as waiting first, and only then off the clock: closed in between, the
+  // punch is there, not gone (initStorage).
+  await saveWaiting()
+  await store.setMeta('punch', null)
 }
 
 // Sixteen hours on the clock means a missed punch-out, not a 16-hour day.
@@ -1459,6 +2076,7 @@ function punchForgotCheck(force = false) {
 // called. That's the view worth having when you're arguing about a season.
 let calMonth = monthOf()
 let PAYDAY = null // { weekday, everyOther, anchor } — set from a day's sheet
+let PAYCHECKS = [] // paycheck checks he made, newest first (payday.js); not sealed
 
 // Everyone's payday is different, so instead of asking, the member marks a day
 // he got paid and the app works out the pattern from there.
@@ -1490,9 +2108,10 @@ function askPayday(iso) {
     { label: t('payBiweekly', { wd }), sub: t('payBiweeklySub'), mode: 'biweekly' },
     ...(PAYDAY ? [{ label: t('payClear'), sub: t('payClearSub'), mode: 'clear' }] : []),
   ], async (r) => {
+    const was = PAYDAY
     PAYDAY = r.mode === 'clear' ? null
       : { weekday: d.getDay(), everyOther: r.mode === 'biweekly', anchor: iso }
-    await store.setMeta('payday', PAYDAY)
+    try { await store.setMeta('payday', PAYDAY) } catch (err) { PAYDAY = was; throw err }
     paintCalendar()
   })
 }
@@ -1505,14 +2124,26 @@ function openDay(iso) {
   const title = d.toLocaleDateString(LOC(), { weekday: 'long', month: 'long', day: 'numeric' })
   const logged = activeLog().filter((e) => e.date === iso).map((e) => ({
     info: true,
-    label: `${e.contractor || t('noContractor')} · ${hrs(e.st + e.ot + (e.dt ?? 0))}h${e.gross ? ` · ${usd(e.gross)}` : ''}`,
-    sub: e.note,
+    label: `${e.contractor || t(OWN() ? 'ownNoJob' : 'noContractor')} · ${hrs(e.st + e.ot + (e.dt ?? 0))}h${e.gross ? ` · ${usd(e.gross)}` : ''}`,
+    // His list leaves the seal's number out: here it is whole enough to compare.
+    sub: OWN() ? [e.note, `${t('sealedAt')} \u00b7 ${String(e.hash).slice(0, 12)}`].filter(Boolean).join('\n') : e.note,
   }))
   const pay = isPayday(d)
   openSheet(title.charAt(0).toUpperCase() + title.slice(1), [
     ...(logged.length ? logged : [{ info: true, label: t('calNothing') }]),
+    // Just my own hours: a day he tapped, to log it. Not one that hasn't come.
+    ...(OWN() && iso <= dayKey() ? [{ act: 'log', label: t(logged.length ? 'ownLogMore' : 'ownLogDay') }] : []),
     { act: 'pay', label: t(pay ? 'payChange' : 'payMark'), sub: t(pay ? 'payChangeSub' : 'payMarkSub') },
-  ], (r) => { if (r.act === 'pay') askPayday(iso) })
+    // Just my own hours: a paycheck that came this day, set beside the log.
+    ...(OWN() && iso <= dayKey() ? [{ act: 'check', label: t('pcRow'), sub: t('pcDaySub') }] : []),
+  ], (r) => {
+    if (r.act === 'pay') askPayday(iso)
+    if (r.act === 'check') openPaycheck(iso)
+    if (r.act === 'log') {
+      logDay(iso)
+      $('.form-top').scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+    }
+  })
 }
 
 function paintCalendar() {
@@ -1554,6 +2185,13 @@ function paintCalendar() {
   $('#calGrid').innerHTML = cells.join('')
   $$('#calGrid .cal-cell[data-iso]').forEach((c) => c.addEventListener('click', () => openDay(c.dataset.iso)))
 
+  const key = $('#calKey'), marks = [
+    [...byDay.values()].some((x) => x.prem) && `<span><i class="k-prem"></i>${esc(t('calKeyPrem'))}</span>`,
+    $('#calGrid .pay') && `<span><i class="k-pay">★</i>${esc(t('calPayday'))}</span>`,
+  ].filter(Boolean)
+  key.hidden = !marks.length
+  key.innerHTML = marks.join('')
+
   const next = nextPayday()
   const pd = $('#paydayLine')
   pd.innerHTML = next
@@ -1567,8 +2205,32 @@ function paintCalendar() {
   const gross = worked.reduce((s, x) => s + x.gross, 0)
   $('#calFoot').innerHTML = worked.length
     ? `<span><b>${worked.length}</b> ${t(worked.length === 1 ? 'dayWorked' : 'daysWorked')}</span><span><b>${hrs(tot)}</b> ${t('hoursWord')}</span>` +
-      (gross ? `<span><b>${usd(gross)}</b> ${t('gross')}</span>` : '')
+      (gross && !(OWN() && ownRules().ot === 'week40') ? `<span><b>${usd(gross)}</b> ${t('gross')}</span>` : '')
     : `<span>${t('nothingThisMonth')}</span>`
+}
+
+// Files out of the web version, the one that restores first: a browser may ask
+// before it takes a second one. A phone's own share sheet says whether they
+// went anywhere. A download says nothing at all. Answers true, false, or null
+// for "no way to tell".
+async function handOver(files) {
+  const real = files.map(([name, body, type]) => new File([body], name, { type }))
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: real })) {
+    try { await navigator.share({ files: real }); return true } catch (err) {
+      if (err?.name === 'AbortError') return false
+    }
+  }
+  for (const [name, body, type] of files) {
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(new Blob([body], { type }))
+    a.download = name
+    a.click()
+    // A phone asks him first and reads the file after he says yes.
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000)
+    // Two at the same instant, and Safari takes only the last.
+    await new Promise((r) => setTimeout(r, 400))
+  }
+  return null
 }
 
 async function exportLog() {
@@ -1592,6 +2254,20 @@ async function exportLog() {
     lines.push(`  prev ${e.prev}`, '')
   }
 
+  // Overtime after 40 a week belongs to the week, not to any sealed day: the
+  // readable text adds each week's (add-only text; the sealed days and the
+  // .json are untouched).
+  if (OWN() && ownRules().ot === 'week40') {
+    const dated = activeLog().filter((e) => isDayKey(e.date)).map((e) => e.date).sort()
+    if (dated.length) {
+      lines.push('Overtime by the week (this log\u2019s own rule: past 40 hours, Sunday to Saturday, at time and a half; worked out over each week, not part of any sealed day):')
+      for (let w = weekStart(dated[0]); w <= dated.at(-1); w = addDays(w, 7)) {
+        const wk = weekTotals(activeLog(), w, 'week40')
+        if (wk.hours) lines.push(`  week ${wk.start} to ${wk.end}: ${hrs(wk.hours)} h, ${hrs(wk.ot)} over 40${wk.ot && wk.extra != null ? `, +$${wk.extra.toFixed(2)}` : ''}`)
+      }
+      lines.push('')
+    }
+  }
   const stamp = dayKey()
   // Two files on purpose: the .txt is what a human reads, the .json is what
   // restores. Exporting only the readable one is how people lose everything.
@@ -1604,7 +2280,7 @@ async function exportLog() {
   // says so out loud, with the filenames. A save with no confirmation is
   // indistinguishable from a broken button; that is not a guess, it shipped.
   const done = async () => {
-    await backedUp(log.length)
+    await backedUp(log.length).catch(() => {}) // the files are out either way
     paintBackupState()
     tell(t('saveBackup'), t(log.length === 1 ? 'backupDone1' : 'backupDone', { n: log.length, d: stamp }))
   }
@@ -1620,14 +2296,401 @@ async function exportLog() {
     return
   }
 
-  for (const [name, body, type] of files) {
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(new Blob([body], { type }))
-    a.download = name
-    a.click()
-    URL.revokeObjectURL(a.href)
+  // On the web the same line held no better: it said "Saved" the moment it had
+  // asked for two downloads, and a browser that dropped one never says so.
+  // Where nothing can tell, he looks, and only his yes is written down. The
+  // text is not part of the yes button here: a tap while reading is not a yes.
+  const sent = await handOver([files[1], files[0]])
+  if (sent ?? await ask(t('saveBackup'), [
+    { info: true, label: t('backupAsk'), sub: t('backupLook', { d: stamp }) },
+    { act: 'yes', label: t('backupThere') },
+    { act: 'no', label: t('backupNotThere') },
+  ])) await done()
+}
+
+/* ---- timesheet ----
+   A week or two of days, to send to a boss or a client or to check a
+   paycheck against: text to read and a spreadsheet file (timesheet.js). */
+
+const usd2 = (n) => '$' + Number(n).toLocaleString(LOC(), { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const tsDay = (k) => new Date(k + 'T12:00:00').toLocaleDateString(LOC(), { weekday: 'short', month: 'short', day: 'numeric' })
+const tsShort = (k) => new Date(k + 'T12:00:00').toLocaleDateString(LOC(), { month: 'short', day: 'numeric' })
+
+function sendTimesheet() {
+  const thisWeek = weekStart(dayKey())
+  const ranges = [
+    { id: 'this', k: 'tsThisWeek', start: thisWeek, end: addDays(thisWeek, 6) },
+    { id: 'last', k: 'tsLastWeek', start: addDays(thisWeek, -7), end: addDays(thisWeek, -1) },
+    { id: 'two', k: 'tsTwoWeeks', start: addDays(thisWeek, -7), end: addDays(thisWeek, 6) },
+  ]
+  openSheet(t('tsWhen'), ranges.map((r) => ({ id: r.id, label: t(r.k), sub: `${tsShort(r.start)} – ${tsShort(r.end)}` })), (pick) => {
+    const range = ranges.find((r) => r.id === pick.id)
+    const jobs = [...new Set(activeLog().filter((e) => typeof e.date === 'string' && e.date >= range.start && e.date <= range.end).map((e) => e.contractor || ''))]
+    if (jobs.length < 2) return shareTimesheet(range, null)
+    openSheet(t(OWN() ? 'tsWhichJob' : 'tsWhichCo'), [
+      { id: 'all', label: t('tsAll') },
+      ...jobs.map((j, i) => ({ id: `j${i}`, label: j || t(OWN() ? 'ownNoJob' : 'noContractor') })),
+    ], (p) => shareTimesheet(range, p.id === 'all' ? null : jobs[Number(p.id.slice(1))]))
+  })
+}
+
+function shareTimesheet(range, job) {
+  const ts = timesheet(activeLog(), { ...range, job, rule: ownRules().ot, weekly: OWN() })
+  if (!ts.days.length) return tell(t('tsTitle'), t('tsNone'))
+  const who = t(OWN() ? 'ownJob' : 'contractor'), none = t(OWN() ? 'ownNoJob' : 'noContractor')
+  const span = `${tsShort(range.start)} – ${tsShort(range.end)}`
+  const clock = (e) => (e.punch ? `${fmtClock(e.punch.inAt)}–${fmtClock(e.punch.outAt)}` : '')
+  const total = [
+    t(hrs(ts.hours) === '1' ? 'tsTotalHoursOne' : 'tsTotalHours', { h: hrs(ts.hours) }),
+    ts.ot ? t('tsTotalOt', { o: hrs(ts.ot) }) : '',
+    ts.pay ? usd2(ts.pay) : '',
+  ].filter(Boolean).join(' · ')
+  const text = [
+    `${t('tsTitle')} · ${span}`,
+    job == null ? '' : `${who}: ${job || none}`,
+    '',
+    ...ts.days.map((e) => [tsDay(e.date), job == null ? (e.contractor || none) : '', clock(e), t(hrs(hoursOf(e)) === '1' ? 'tsHoursOne' : 'tsHours', { h: hrs(hoursOf(e)) }), e.gross ? usd2(e.gross) : '']
+      .filter(Boolean).join(' · ') + (e.note ? `\n   ${e.note}` : '')),
+    '',
+    total,
+    ts.byWeek && ts.ot ? t('tsByWeek') : '',
+    '',
+    t('tsFooter'),
+  ].filter((l, i, a) => !(l === '' && (i === 0 || a[i - 1] === ''))).join('\n')
+  const csv = [
+    csvLine([t('csvDate'), who, t('csvIn'), t('csvOut'), t('csvHours'), t('csvRegular'), t('csvOvertime'), t('csvRate'), t('csvPay'), t('csvNote')]),
+    ...ts.days.map((e) => csvLine([e.date, e.contractor || '', e.punch ? fmtClock(e.punch.inAt) : '', e.punch ? fmtClock(e.punch.outAt) : '',
+      hrs(hoursOf(e)), hrs(e.st), hrs(e.ot + (e.dt ?? 0)), e.rate ? e.rate.toFixed(2) : '', e.gross != null ? e.gross.toFixed(2) : '', e.note || ''])),
+    csvLine([t('csvTotal'), '', '', '', hrs(ts.hours), hrs(ts.hours - ts.ot), hrs(ts.ot), '', ts.pay ? ts.pay.toFixed(2) : '', '']),
+  ].join('\r\n')
+  const name = `timesheet-${range.start}-to-${range.end}`
+  const files = [[`${name}.txt`, text, 'text/plain'], [`${name}.csv`, csv, 'text/csv']]
+  if (NATIVE) {
+    window.__shareDone = () => {}
+    nativePost({ type: 'share', files: files.map(([n, body]) => ({ name: n, body })) })
+    return
   }
-  await done()
+  handOver(files)
+}
+
+/* ---- payday check ----
+   Just my own hours: a paycheck set beside the sealed days it pays for, and
+   the paid leave those days have earned (payday.js). The words never say the
+   boss broke the law. They say what may be a problem and who to ask, and each
+   check is kept on the phone, dated, beside the log. It is his own note about
+   what came, not part of the sealed record. */
+
+const PC_KEY = 'ledger.paycheck.v1' // the pay week used last time, to start the next one from
+const PLACE_TEXT = {
+  chicago: ['placeChicago', 'placeChicagoSub'], cook: ['placeCook', 'placeCookSub'],
+  il: ['placeIl', 'placeIlSub'], out: ['placeOut', 'placeOutSub'],
+}
+const HOW_TEXT = { check: 'pcHowCheck', deposit: 'pcHowDeposit', cash: 'pcHowCash', card: 'pcHowCard', unpaid: 'pcHowUnpaid' }
+const pcSpan = (a, b) => `${tsShort(a)} – ${tsShort(b)}`
+
+// What he typed as money or hours: "$1,234.50", "1,250", "1 234,50", "1234".
+// Commas between groups of 3 digits group thousands in every language (no one
+// types pay to 3 decimals, and the app's own Spanish shows $1,250.00); a comma
+// before the last 1 or 2 digits is a decimal comma (Polish). null for nothing
+// typed, NaN for something that isn't a number.
+function parseAmount(s) {
+  let v = String(s ?? '').replace(/[\s $]/g, '').replace(/z[lł]$/i, '')
+  if (!v) return null
+  const c = v.lastIndexOf(','), d = v.lastIndexOf('.')
+  if (c >= 0 && d >= 0) v = c > d ? v.replace(/\./g, '').replace(',', '.') : v.replace(/,/g, '')
+  else if (c >= 0) v = /^\d{1,3}(,\d{3})+$/.test(v) ? v.replace(/,/g, '') : v.replace(',', '.')
+  const n = /^\d*\.?\d+$/.test(v) ? Number(v) : NaN
+  return Number.isFinite(n) ? n : NaN
+}
+
+function pickPlace(then) {
+  const cur = ownPlace()
+  openSheet(t('placeQ'), PLACES.map((id) => ({ id, label: t(PLACE_TEXT[id][0]), sub: t(PLACE_TEXT[id][1]), on: id === cur })), (r) => {
+    localStorage.setItem(PLACE_KEY, r.id)
+    // The week card is drawn again: VoiceOver goes back to the same link in
+    // the new card, not to nowhere, before the next sheet takes it.
+    const id = document.activeElement?.id
+    paintEntries()
+    if (id) document.getElementById(id)?.focus({ preventScroll: true })
+    then?.()
+  })
+}
+
+// The days a check pays for: his pay period as he set it last time, moved on
+// by whole periods to the one this payday pays for (same length, paid the
+// same number of days after it ends), or else last week, Sunday to Saturday,
+// two weeks if he marked payday as every other week.
+function paycheckRange(paidOn) {
+  let last = {}
+  try { last = JSON.parse(localStorage.getItem(PC_KEY) || '{}') || {} } catch { last = {} }
+  if (Number.isInteger(last.lag) && Number.isInteger(last.len) && last.lag >= 0 && last.lag <= 31 && last.len >= 1 && last.len <= 31) {
+    const latest = addDays(paidOn, -last.lag)
+    let end = isDayKey(last.end) ? last.end : latest
+    for (let i = 0; i < 600 && addDays(end, last.len) <= latest; i++) end = addDays(end, last.len)
+    for (let i = 0; i < 600 && end > latest; i++) end = addDays(end, -last.len)
+    return { start: addDays(end, -(last.len - 1)), end }
+  }
+  const end = addDays(weekStart(paidOn), -1)
+  return { start: addDays(end, PAYDAY?.everyOther ? -13 : -6), end }
+}
+
+function openPaycheck(paidOn = dayKey()) {
+  const today = dayKey()
+  if (paidOn > today) paidOn = today
+  const range = paycheckRange(paidOn)
+  // The jobs from four months before the pay week up to today, the one with
+  // the most hours in the pay week first.
+  const weight = new Map()
+  for (const e of activeLog()) {
+    if (typeof e.date !== 'string' || e.date < addDays(range.start, -120) || e.date > today) continue
+    const j = e.contractor || ''
+    weight.set(j, (weight.get(j) ?? 0) + hoursOf(e) * (e.date >= range.start && e.date <= range.end ? 1000 : 1))
+  }
+  const jobs = [...weight].sort((a, b) => b[1] - a[1]).map(([j]) => j)
+  const yesNo = [{ v: 'yes', label: t('pcYes') }, { v: 'no', label: t('pcNo') }]
+  const paid = { id: 'how', test: (v) => v !== 'unpaid' }
+  // Where he works decides the minimum wage and whether Illinois pay law is
+  // said at all. Asked here the first time, so the first check is a whole
+  // one: without it a $10 hour "looked fine".
+  const place = ownPlace()
+  openForm(t('pcTitle'), [
+    ...(place ? [] : [{ id: 'place', label: t('placeQ'), type: 'choice', options: PLACES.map((id) => ({ v: id, label: t(PLACE_TEXT[id][0]) })), hint: t('pcPlaceHint') }]),
+    { id: 'from', label: t('pcFrom'), type: 'date', value: range.start, max: today, required: true },
+    { id: 'to', label: t('pcTo'), type: 'date', value: range.end, max: today, required: true, hint: t('pcDatesHint') },
+    ...(jobs.length > 1 ? [{ id: 'job', label: t('tsWhichJob'), type: 'choice', value: '0', options: jobs.map((j, i) => ({ v: String(i), label: j || t('ownNoJob') })) }] : []),
+    { id: 'how', label: t('pcHow'), type: 'choice', value: 'check', options: PAY_HOW.map((v) => ({ v, label: t(HOW_TEXT[v]) })) },
+    { id: 'gross', label: t('pcGross'), type: 'text', inputmode: 'decimal', required: true, hint: t('pcGrossHint'), when: paid },
+    { id: 'paidOn', label: t('pcPaidOn'), type: 'date', value: paidOn, max: today, required: true, when: paid },
+    { id: 'stub', label: t('pcStub'), type: 'choice', options: yesNo, when: paid },
+    { id: 'stubHours', label: t('pcStubHours'), type: 'text', inputmode: 'decimal', when: { id: 'stub', test: (v) => v === 'yes' } },
+    { id: 'taken', label: t('pcTaken'), type: 'text', inputmode: 'decimal', hint: t('pcTakenHint'), when: paid },
+    { id: 'agreed', label: t('pcAgreed'), type: 'choice', options: yesNo, when: { id: 'taken', test: (v) => parseAmount(v) > 0 } },
+  ], (v) => {
+    if (!place && PLACES.includes(v.place)) { localStorage.setItem(PLACE_KEY, v.place); paintEntries() }
+    runPaycheck(v, jobs)
+  }, {
+    // What it is for, before anything is asked: the owner himself could not
+    // tell from the name alone.
+    intro: t(place === 'out' ? 'pcIntroOut' : 'pcIntro'),
+    submit: t('pcGo'),
+    check: (v) => {
+      if (!place && !PLACES.includes(v.place)) return t('pcNeedPlace')
+      if (!v.from || !v.to || v.to < v.from) return t('pcBadDates')
+      if (daysBetween(v.from, v.to) > 31) return t('pcTooLong')
+      // One boss's pay at a time: days moved to where two jobs meet, with no
+      // job to pick, would mix two bosses' hours.
+      if (jobs.length < 2 && new Set(daysFor(activeLog(), { start: v.from, end: v.to }).map((e) => e.contractor || '')).size > 1) return t('pcManyJobs')
+      if (v.how === 'unpaid') return null
+      const g = parseAmount(v.gross)
+      if (g == null || Number.isNaN(g)) return t('pcNeedGross')
+      if (v.paidOn < v.from) return t('pcPaidBefore')
+      if (!v.stub) return t('pcNeedStub')
+      if (Number.isNaN(parseAmount(v.stubHours)) || Number.isNaN(parseAmount(v.taken))) return t('pcBadNumber')
+      if (parseAmount(v.taken) > 0 && !v.agreed) return t('pcNeedAgreed')
+      return null
+    },
+  })
+}
+
+// The one job with days in a range, or null (none, so nothing to mix).
+function onlyJob(start, end) {
+  const js = [...new Set(daysFor(activeLog(), { start, end }).map((e) => e.contractor || ''))]
+  return js.length === 1 ? js[0] : null
+}
+
+async function runPaycheck(v, jobs) {
+  const unpaid = v.how === 'unpaid'
+  const input = {
+    start: v.from, end: v.to,
+    job: jobs.length > 1 ? (jobs[Number(v.job)] ?? null) : onlyJob(v.from, v.to),
+    how: v.how,
+    gross: unpaid ? null : parseAmount(v.gross),
+    paidOn: unpaid ? null : v.paidOn,
+    stub: unpaid ? null : v.stub,
+    stubHours: unpaid ? null : parseAmount(v.stubHours),
+    taken: unpaid ? null : parseAmount(v.taken),
+    agreed: v.agreed ?? null,
+  }
+  const rec = { id: new Date().toISOString(), on: dayKey(), input, rule: ownRules().ot, place: ownPlace() }
+  rec.result = paycheckResult(input, rec)
+  if (!unpaid && v.paidOn >= v.to) {
+    try { localStorage.setItem(PC_KEY, JSON.stringify({ lag: daysBetween(v.to, v.paidOn), len: daysBetween(v.from, v.to) + 1, end: v.to })) } catch { /* only a convenience */ }
+  }
+  if (rec.result.days) await keepPaycheck(rec)
+  showPaycheck(rec)
+}
+
+function paycheckResult(input, rec) {
+  const r = checkPaycheck(activeLog(), input, { rule: rec.rule, place: rec.place, today: dayKey() })
+  return { days: r.days, hours: r.hours, otHours: r.otHours, expected: r.expected, due: r.due, findings: r.findings }
+}
+
+async function keepPaycheck(rec) {
+  PAYCHECKS = [rec, ...PAYCHECKS.filter((x) => x.id !== rec.id)].slice(0, 300)
+  try { await store.setMeta('paychecks', PAYCHECKS) } catch { sayNotKept() } // the check still shows
+}
+
+// The check in words, for the sheet and for the text he sends himself.
+function paycheckRows(rec) {
+  const { input: inp } = rec
+  // A kept "not paid yet" check is as of today: past its due date, it is late.
+  const r = asOf(rec.result, dayKey())
+  const rows = []
+  const one = (n) => hrs(n) === '1'
+  if (r.days) {
+    const h = hrs(r.hours)
+    rows.push({
+      label: r.expected == null ? t(one(r.hours) ? 'pcLogHoursOne' : 'pcLogHours', { h }) : t(one(r.hours) ? 'pcLogPayOne' : 'pcLogPay', { h, p: usd2(r.expected) }),
+      sub: `${t('pcLogRule', { r: t(OT_TEXT[rec.rule]?.[0] ?? 'otWeek40') })}\n${t('pcCheckedOn', { d: tsDay(rec.on) })}`,
+    })
+    if (inp.how !== 'unpaid') rows.push({ label: t('pcGot', { g: usd2(inp.gross), how: t(HOW_TEXT[inp.how]) }), sub: t('pcGotOn', { d: tsDay(inp.paidOn) }) })
+  }
+  const probs = problems(r)
+  for (const f of r.findings) rows.push({ ...findingWords(f), warn: probs.includes(f) })
+  if (matches(r) && inp.how !== 'unpaid') rows.push({ label: t('pcMatches'), sub: t('pcMatchesSub') })
+  if (probs.length) {
+    // The Illinois Department of Labor is for work in Illinois.
+    const lines = [t('pcWhat1'), ...(rec.place === 'out' ? [] : [t('pcWhat2')])]
+    if (probs.some((f) => f.id === 'minWage') && rec.place === 'chicago') lines.push(t('pcWhatChicago'))
+    if (probs.some((f) => f.id === 'minWage') && rec.place === 'cook') lines.push(t('pcWhatCook'))
+    lines.push(t('pcWhat3'))
+    rows.push({ label: t('pcWhatTitle'), sub: lines.join('\n\n') })
+  }
+  return rows
+}
+
+function findingWords(f) {
+  const day = (k) => tsDay(k)
+  switch (f.id) {
+    case 'short': return { label: t('pcShort', { d: usd2(f.d) }), sub: t('pcShortSub', { e: usd2(f.e), g: usd2(f.g) }) + (f.small ? ` ${t('pcShortSmall')}` : '') }
+    case 'otWeek': return { label: t('pcOt'), sub: t(f.w === 1 ? 'pcOtSubOne' : 'pcOtSub', { w: f.w, o: hrs(f.o), l: usd2(f.l) }) + (f.straight ? ` ${t('pcOtStraight')}` : '') }
+    case 'monthly': return { label: t('pcMonthly'), sub: t('pcMonthlySub') }
+    case 'unpaidMonth': return { label: t('pcUnpaid'), sub: t('pcMonthlySub') }
+    case 'minUnchecked': return { label: t('pcMinUnchecked'), sub: t('pcMinUncheckedSub') }
+    case 'stubHours': return { label: t('pcStubShort'), sub: t('pcStubShortSub', { s: hrsWorked(f.s), h: hrs(f.h) }) }
+    case 'minWage': return { label: t('pcMinWage'), sub: `${t({ chicago: 'pcMinWageChicago', cook: 'pcMinWageCook', il: 'pcMinWageIl' }[f.place], { r: usd2(f.r), m: usd2(f.m) })} ${t(f.place === 'chicago' ? 'pcMinWageNoteChicago' : 'pcMinWageNote')}` }
+    case 'late': return { label: t(f.n === 1 ? 'pcLateOne' : 'pcLate', { n: f.n }), sub: t('pcLateSub', { due: day(f.due) }) }
+    case 'unpaidDue': return { label: t('pcUnpaid'), sub: t('pcUnpaidDueSub', { due: day(f.due) }) }
+    case 'unpaidLate': return { label: t(f.n === 1 ? 'pcUnpaidLateOne' : 'pcUnpaidLate', { n: f.n }), sub: t('pcUnpaidLateSub', { due: day(f.due) }) }
+    case 'noStub': return { label: t('pcNoStub'), sub: t('pcNoStubSub') + (f.cash ? ` ${t('pcNoStubCash')}` : '') }
+    case 'taken': return { label: t('pcTakenOut', { t: usd2(f.t) }), sub: t('pcTakenOutSub') }
+    case 'unrated': return { label: t('pcUnrated'), sub: t('pcUnratedSub') }
+    case 'more': return { label: t('pcMore', { d: usd2(f.d) }), sub: t('pcMoreSub') }
+    case 'noDays': return { label: t('pcNoDays'), sub: t('pcNoDaysSub') }
+  }
+  return { label: f.id, sub: '' }
+}
+
+function showPaycheck(rec) {
+  const kept = PAYCHECKS.some((x) => x.id === rec.id)
+  const { input: inp } = rec
+  const title = t('pcResult', { a: tsShort(inp.start), b: tsShort(inp.end) }) + (inp.job != null ? ` · ${inp.job || t('ownNoJob')}` : '')
+  openSheet(title, [
+    ...paycheckRows(rec).map((r) => ({ info: true, ...r })),
+    // Where the work is decides the minimum wage: asked here, where it matters.
+    ...(!rec.place && rec.result.days && inp.how !== 'unpaid' ? [{ act: 'place', label: t('pcSetPlace'), sub: t('pcSetPlaceSub') }] : []),
+    ...(rec.result.days ? [{ act: 'send', label: t('pcSend'), sub: t('pcSendSub') }] : []),
+    ...(kept ? [{ act: 'del', label: t('pcDelete') }] : []),
+  ], (r) => ({
+    // The check is worked out again with the place, from the log as it was:
+    // if its days have since been voided, the kept result stays.
+    place: () => pickPlace(async () => {
+      rec.place = ownPlace()
+      const again = paycheckResult(inp, rec)
+      if (again.days) rec.result = again
+      if (kept) {
+        PAYCHECKS = PAYCHECKS.map((x) => (x.id === rec.id ? rec : x))
+        try { await store.setMeta('paychecks', PAYCHECKS) } catch { sayNotKept() } // the check still shows
+      }
+      showPaycheck(rec)
+    }),
+    send: () => sharePaycheck(rec),
+    del: async () => {
+      if (!(await askConfirm(t('pcDelete'), t('pcDeleteSub'), t('pcDelete'), true))) return
+      PAYCHECKS = PAYCHECKS.filter((x) => x.id !== rec.id)
+      try { await store.setMeta('paychecks', PAYCHECKS) } catch { return sayNotKept() }
+      tell(t('pcDelete'), t('pcDeleted'))
+    },
+  })[r.act]?.())
+}
+
+// To himself, by text or email: a dated copy that lives outside this phone.
+function sharePaycheck(rec) {
+  const { input: inp } = rec
+  const text = [
+    `${t('pcTitle')} · ${pcSpan(inp.start, inp.end)}`,
+    inp.job != null ? `${t('ownJob')}: ${inp.job || t('ownNoJob')}` : '',
+    '',
+    ...paycheckRows(rec).flatMap((r) => [r.label, ...(r.sub ? [`   ${r.sub.replace(/\n+/g, '\n   ')}`] : []), '']),
+    t('pcFooter', { d: tsDay(rec.on) }),
+  ].filter((l, i, a) => !(l === '' && (i === 0 || a[i - 1] === ''))).join('\n')
+  const name = `paycheck-${inp.start}-to-${inp.end}.txt`
+  if (NATIVE) {
+    window.__shareDone = () => {}
+    nativePost({ type: 'share', files: [{ name, body: text }] })
+    return
+  }
+  handOver([[name, text, 'text/plain']])
+}
+
+function listPaychecks() {
+  if (!PAYCHECKS.length) return tell(t('pcListRow'), t('pcListNone'))
+  const today = dayKey()
+  openSheet(t('pcListRow'), PAYCHECKS.slice(0, 60).map((rec, i) => {
+    const r = asOf(rec.result, today)
+    const n = problems(r).length
+    return {
+      i,
+      label: pcSpan(rec.input.start, rec.input.end) + (rec.input.gross != null ? ` · ${usd2(rec.input.gross)}` : ''),
+      sub: n ? t(n === 1 ? 'pcListOne' : 'pcListN', { n }) : matches(r) ? t('pcListOk') : r.findings.length ? findingWords(r.findings[0]).label : t('pcUnpaid'),
+    }
+  }), (r) => showPaycheck(PAYCHECKS[r.i]))
+}
+
+// Paid leave by the log, job by job, under the law for where he works.
+function showLeave() {
+  const place = ownPlace()
+  if (!place) return pickPlace(showLeave)
+  const rows = []
+  if (!LEAVE[place]) rows.push({ info: true, label: t('leaveOut') })
+  else {
+    const jobs = leaveByJob(activeLog(), place, dayKey())
+    if (!jobs.length) rows.push({ info: true, label: t('leaveNone') })
+    for (const j of jobs) {
+      // Chicago's two banks each get their own sentence, so each count has its own words.
+      const earned = t(j.earned === 1 ? 'leaveEarnedOne' : 'leaveEarned', { n: j.earned }) +
+        (j.sick ? ` ${t(j.sick.earned === 1 ? 'leaveSickEarnedOne' : 'leaveSickEarned', { n: j.sick.earned })}` : '')
+      rows.push({
+        info: true,
+        label: j.job || t('ownNoJob'),
+        sub: [earned,
+          t(hrs(j.hours) === '1' ? 'leaveWorkedOne' : 'leaveWorked', { h: hrs(j.hours), d: tsDay(j.since) }),
+          place === 'chicago' ? t('leaveFromChicago', { s: tsDay(j.sick.from), p: tsDay(j.from) }) : t('leaveFrom', { d: tsDay(j.from) }),
+          place === 'chicago' && !j.covered ? t('leaveNotYet') : '',
+        ].filter(Boolean).join('\n'),
+      })
+    }
+    rows.push({ info: true, label: t('leaveLawTitle'), sub: `${t({ il: 'leaveLawIl', cook: 'leaveLawCook', chicago: 'leaveLawChicago' }[place])}\n\n${t('leaveCount')}` })
+  }
+  rows.push({ act: 'place', label: t('placeRow'), sub: t(PLACE_TEXT[place][0]) })
+  openSheet(t('leaveTitle'), rows, (r) => { if (r.act === 'place') pickPlace(showLeave) })
+}
+
+// One line on the week card: the leave earned at his job, or the question
+// that turns the counter on.
+function leaveLine() {
+  const place = ownPlace()
+  if (place === 'out') return ''   // no such law there: no line, and no button
+  if (!place) return ''
+  const jobs = leaveByJob(activeLog(), place, dayKey())
+  if (!jobs.length) return ''
+  const j = jobs[0]
+  // Chicago covers him only after 80 hours for one boss within 120 days.
+  const words = jobs.length > 1 ? t('weekLeaveJobs', { n: jobs.length })
+    : place === 'chicago' && !j.covered ? t('weekLeaveNotYet')
+    : t(j.earned === 1 ? 'weekLeaveOne' : 'weekLeave', { n: j.earned }) +
+      (j.sick ? ` ${t(j.sick.earned === 1 ? 'weekLeaveSickOne' : 'weekLeaveSick', { n: j.sick.earned })}` : '')
+  return `<span class="week-leave">${words}</span>`
 }
 
 /* ---- durability ----
@@ -1698,9 +2761,18 @@ async function backedUp(count, at = new Date().toISOString()) {
 async function initStorage() {
   const moved = await loadLog()
   PAYDAY = await store.getMeta('payday') ?? null
+  PAYCHECKS = (await store.getMeta('paychecks')) ?? []
   PUNCH = await store.getMeta('punch') ?? null
+  const kept = readWaiting(await store.getMeta('waiting'))
+  // The app can be closed between two writes. A punch in the log waits no
+  // more, and one that waits or is logged is off the clock.
+  const logged = new Set(readLog().map((e) => e.punch?.inAt))
+  WAITING = kept.punches.filter((w) => !logged.has(w.punch.inAt))
+  if (PUNCH && (logged.has(PUNCH.inAt) || WAITING.some((w) => w.punch.inAt === PUNCH.inAt))) setPunch(null).catch(() => {})
+  if (PUNCH && kept.clock.of === PUNCH.inAt) clockForm = kept.clock.form
   const p = await store.requestPersistence()
   PERSISTED = p.persisted
+  store.settle()
   if (moved) console.info(`migrated ${moved} entries out of localStorage`)
 }
 
@@ -1732,10 +2804,10 @@ function importLog() {
     try {
       await chainWrite(async () => {
         await store.replaceAll(parsed)
-        LOG = await store.readAll()
+        LOG = await store.readAll().catch(() => [...parsed].sort(store.newestFirst))
       })
-    } catch (err) {
-      tell(t('restoreBackup'), t('restoreBad', { err: err.message }))
+    } catch {
+      tell(t('restoreBackup'), t('restoreFailed')) // nothing wrong with his file
       return
     }
     // The file he picked holds every row now on the phone, so it is his last
@@ -1777,9 +2849,10 @@ async function initFilings() {
   // it in — prefill the scale rate and let anyone whose classification pays a
   // premium correct it once.
   const rateField = $('#fRate')
-  if (!rateField.value && CONTRACT?.wages?.baseRate) {
+  if (!OWN() && !rateField.value && CONTRACT?.wages?.baseRate) {
     rateField.value = CONTRACT.wages.baseRate.toFixed(2)
     rateField.placeholder = CONTRACT.wages.baseRate.toFixed(2)
+    rateField.dataset.numPh = '1' // a number, drawn in the number face
   }
   paintHours() // contract-driven overtime tiers are only known now
 
@@ -1794,7 +2867,7 @@ async function initFilings() {
     const c = choices.find((l) => String(l.slug) === current)
     $('#localPickLabel').textContent = c ? c.label : 'Choose a local'
   }
-  $('#localPick').addEventListener('click', () => {
+  $('#localPick').onclick = () => {
     // A local that stopped filing says when, not a membership from 20 years ago.
     openSheet(t('whichLocal'), choices.map((l) => ({
       label: l.label,
@@ -1807,14 +2880,15 @@ async function initFilings() {
       // Remembered only once it has loaded: a local picked offline that never
       // arrives must not become every launch's broken Local tab. The district
       // council is not a local with a fund of its own and is not remembered.
-      renderLocal(r.slug).then(() => {
+      const load = () => renderLocal(r.slug).then(() => {
         if (choices.find((l) => String(l.slug) === r.slug)?.desig != null) localStorage.setItem(LOCAL_KEY, r.slug)
         else localStorage.removeItem(LOCAL_KEY)
         renderFund()
         if (!$('#view-radar').hidden) paintRadar()
-      }).catch(() => {})
+      }, () => { if (pickedSlug === r.slug) localFailed(load) }).catch(() => {})
+      load()
     })
-  })
+  }
   // Erase everything forgets the pick on the screen too, not just in storage.
   resetLocalPick = async () => {
     current = pickedSlug = String(INDEX.homeLocal)
@@ -1835,6 +2909,14 @@ async function initFilings() {
     await renderLocal(current)
   }
   renderFund()
+}
+
+// A page of filings that did not arrive says so and can be asked for again. It
+// used to say "Loading…" for as long as the app was open.
+function localFailed(again) {
+  const body = $('#localBody')
+  body.innerHTML = `<p class="loading">${esc(t('localFailed'))} <button type="button" class="linky">${esc(t('tryAgain'))}</button></p>`
+  $('button', body).addEventListener('click', () => { body.innerHTML = `<p class="loading">${esc(t('loading'))}</p>`; again() })
 }
 
 async function renderLocal(slug) {
@@ -2197,7 +3279,7 @@ function planYearEnd(fund, y) {
   return `${ends === '12-31' ? y : y + 1}-${ends}`
 }
 
-const planYearText = (y) => t('planYearOf', { a: y, b: String(y + 1).slice(2) })
+const planYearText = (y) => `<span class="whole">${t('planYearOf', { a: y, b: String(y + 1).slice(2) })}</span>`  // never split at the dash
 
 // Fifteen June 1sts as two lines: the official figure lit, market value
 // behind it. Every point is the notice's own number; the table under it
@@ -2423,21 +3505,49 @@ const APP_VERSION = appVersion(window)
 
 function openSettings() {
   const n = readLog().length
+  const rules = ownRules()
+  const skin = THEMES.find((th) => th.id === skinNow())
   openSheet(t('settings'), [
-    { act: 'skin', label: t('skin'), sub: t('skinSub') },
-    { act: 'lang', label: t('language'), sub: t('languageSub') },
-    { act: 'zone', label: t('timeZone'), sub: t('timeZoneSub', { z: zoneName() }) },
+    { head: t('setWork') },
+    { act: 'mode', label: t('modeRow'), sub: t(OWN() ? 'modeOwn' : 'modeUnion') },
+    ...(OWN() ? [
+      { act: 'ot', label: t('otRow'), sub: t(OT_TEXT[rules.ot][0]) },
+      { act: 'lunch', label: t('lunchRow'), sub: t(LUNCH_TEXT[rules.lunch][0], { m: rules.lunchMin }) },
+      { act: 'place', label: t('placeRow'), sub: ownPlace() ? t(PLACE_TEXT[ownPlace()][0]) : t('placeNone') },
+      { head: t('setPay') },
+      { act: 'paycheck', label: t('pcRow'), sub: t('pcRowSub') },
+      ...(PAYCHECKS.length ? [{ act: 'paychecks', label: t('pcListRow'), sub: t(PAYCHECKS.length === 1 ? 'pcListSubOne' : 'pcListSub', { n: PAYCHECKS.length }) }] : []),
+      { act: 'leave', label: t('leaveTitle'), sub: t('leaveRowSub') },
+    ] : []),
+    { head: t('setRecords') },
     { act: 'backup', label: t('saveBackup'), sub: n ? t('saveBackupSub', { n, entries: t(n === 1 ? 'entryOne' : 'entryMany') }) : t('saveBackupSubNone') },
+    { act: 'timesheet', label: t('tsRow'), sub: t('tsRowSub') },
     { act: 'restore', label: t('restoreBackup'), sub: t('restoreSub') },
+    { head: t('setApp') },
+    { act: 'skin', label: t('skin'), value: skinName(skin), swatch: skin?.swatch },
+    { act: 'size', label: t('textSize'), value: t(sizeNow().k) },
+    { act: 'lang', label: t('language'), sub: ['English', 'Español', 'Polski'].filter((_, i) => LANGS.includes(['en', 'es', 'pl'][i])).join(' · ') },
+    { act: 'zone', label: t('timeZone'), sub: t('timeZoneSub', { z: zoneName() }) },
+    { head: t('setHelp') },
     { act: 'notices', label: t('noticesAgain'), sub: t('noticesAgainSub') },
     { act: 'report', label: t('report'), sub: t('reportSub') },
     { act: 'about', label: t('about'), sub: `Ledger ${APP_VERSION}` },
-    { act: 'reset', label: t('erase'), sub: t('eraseSub') },
+    { head: '' },
+    { act: 'reset', label: t('erase'), sub: t('eraseSub'), danger: true },
   ], (r) => ({
+    mode: () => pickMode(),
+    ot: pickOt,
+    lunch: pickLunch,
+    place: () => pickPlace(),
+    paycheck: () => openPaycheck(),
+    paychecks: listPaychecks,
+    leave: showLeave,
     skin: pickSkin,
+    size: pickSize,
     lang: pickLang,
     zone: pickZone,
     backup: exportLog,
+    timesheet: sendTimesheet,
     restore: importLog,
     notices: async () => {
       await store.setMeta('noticesSeen', [])
@@ -2458,7 +3568,42 @@ function pickLang() {
   openSheet(t('language'), [
     { id: 'en', label: 'English', on: LANG === 'en' },
     { id: 'es', label: 'Español', on: LANG === 'es' },
-  ], (r) => { localStorage.setItem(LANG_KEY, r.id); location.reload() })
+    { id: 'pl', label: 'Polski', on: LANG === 'pl' },
+  ].filter((r) => LANGS.includes(r.id)), (r) => { localStorage.setItem(LANG_KEY, r.id); location.reload() })
+}
+
+// Who the log is for. Asked once on a new install, changeable here any time;
+// the page starts again in the other mode.
+function pickMode(first = false) {
+  openSheet(t('modeQ'), [
+    { id: 'union', icon: 'ic-hat', label: t('modeUnion'), sub: t('modeUnionSub'), on: !first && MODE === 'union' },
+    { id: 'own', icon: 'ic-me', label: t('modeOwn'), sub: t('modeOwnSub'), on: !first && MODE === 'own' },
+    ...(first ? [{ info: true, label: t('modeLater') }] : []),
+  ], (r) => {
+    // Switching starts the page again with other rules: what he typed would be
+    // lost, and a day punched out under the old ones is logged under them.
+    if (r.id !== MODE && (WAITING.length || $('#fNote').value.trim() || $('#fContractor').value.trim())) {
+      return tell(t('modeRow'), t('modeBusy'))
+    }
+    localStorage.setItem(MODE_KEY, r.id)
+    if (r.id !== MODE) location.reload()
+  })
+}
+
+const OT_TEXT = { week40: ['otWeek40', 'otWeek40Sub'], day8: ['otDay8', 'otDay8Sub'], none: ['otNone', 'otNoneSub'] }
+const LUNCH_TEXT = { ask: ['lunchAsk', 'lunchAskSub'], deduct: ['lunchDeduct', 'lunchDeductSub'], never: ['lunchNever', 'lunchNeverSub'] }
+function pickOt() {
+  const cur = ownRules().ot
+  openSheet(t('otQ'), OT_RULES.map((id) => ({ id, label: t(OT_TEXT[id][0]), sub: t(OT_TEXT[id][1]), on: id === cur })),
+    (r) => { setOwnRules({ ot: r.id }); paintHours(); paintEntries() })
+}
+function pickLunch() {
+  const { lunch: cur, lunchMin: m } = ownRules()
+  openSheet(t('lunchRuleQ'), LUNCH_RULES.map((id) => ({ id, label: t(LUNCH_TEXT[id][0], { m }), sub: t(LUNCH_TEXT[id][1]), on: id === cur })),
+    // Always taking lunch off asks how long it is: his, not a guessed 30.
+    (r) => (r.id === 'deduct'
+      ? askLunchMinutes(t('ownLunchRuleLenQ'), t('saveWord'), (min) => setOwnRules({ lunch: 'deduct', lunchMin: min }))
+      : setOwnRules({ lunch: r.id })))
 }
 
 // Central for everyone until he says otherwise, whatever the phone is set to.
@@ -2489,21 +3634,31 @@ function zoneMoved() {
 }
 
 function pickSkin() {
-  const cur = migrateTheme(localStorage.getItem(THEME_KEY)) ?? 'shield'
+  const cur = skinNow()
   const subKey = { '': 'skinAuto', america: 'skinAmerica', dark: 'skinDark', jobsite: 'skinJobsite', sun: 'skinSun', shield: 'skinShield' }
-  const nameKey = { '': 'skinNameAuto', america: 'skinNameAmerica', dark: 'skinNameDark', jobsite: 'skinNameJobsite', sun: 'skinNameSun', shield: 'skinNameShield' }
-  openSheet(t('skin'), THEMES.map((th) => ({ ...th, label: t(nameKey[th.id] ?? '') || th.label, sub: t(subKey[th.id] ?? ''), on: th.id === cur })),
+  openSheet(t('skin'), THEMES.map((th) => ({ ...th, label: skinName(th), sub: t(subKey[th.id] ?? ''), on: th.id === cur })),
     (r) => applyTheme(r.id))
 }
 
+// Each size is written in its own size, whatever is set now.
+function pickSize() {
+  const cur = sizeNow()
+  openSheet(t('textSize'), SIZES.map((z) => ({ ...z, label: t(z.k), zoom: `${1.05 * z.pct / cur.pct}rem`, on: z === cur })), (r) => applySize(r.id))
+}
+
 function showAbout() {
+  // Just my own hours: no union, no agreement, no Radar, and his overtime
+  // and lunch are his own settings, said so.
+  const own = OWN()
   openSheet(t('aboutTitle'), [
-    { label: `Ledger ${APP_VERSION}`, sub: t('aboutFree') },
-    { label: t('aboutIndependent'), sub: t('aboutIndependentSub') },
-    { label: t('aboutDevice'), sub: t('aboutDeviceSub') },
-    { label: t('aboutAdvice'), sub: t('aboutAdviceSub') },
-    { label: t('aboutClaims'), sub: t('aboutClaimsSub') },
-    { label: t('aboutSources'), sub: t('aboutSourcesSub') },
+    { info: true, label: `Ledger ${APP_VERSION}`, sub: t(own ? 'aboutFreeOwn' : 'aboutFree') },
+    { info: true, label: t('aboutIndependent'), sub: t('aboutIndependentSub') },
+    { info: true, label: t('aboutDevice'), sub: t('aboutDeviceSub') },
+    { info: true, label: t('aboutAdvice'), sub: t(own ? 'aboutAdviceSubOwn' : 'aboutAdviceSub') },
+    ...(own ? [] : [
+      { info: true, label: t('aboutClaims'), sub: t('aboutClaimsSub') },
+      { info: true, label: t('aboutSources'), sub: t('aboutSourcesSub') },
+    ]),
   ], () => {})
 }
 
@@ -2527,37 +3682,44 @@ function reportProblem() {
 // pay pattern, his rate or the radar's matches against his contractors
 // behind. What stays is how the app looks, what language it speaks and what
 // time zone it keeps.
-const ERASE_KEEPS = new Set([LANG_KEY, THEME_KEY, ZONE_KEY])
+const ERASE_KEEPS = new Set([LANG_KEY, THEME_KEY, ZONE_KEY, MODE_KEY, RULES_KEY, SIZE_KEY, PLACE_KEY])
 const erasableKeys = () => store.erasableKeys(localStorage, ERASE_KEEPS)
 
 async function resetEverything() {
-  const n = readLog().length
-  const held = n || erasableKeys().length || (await store.metaKeys()).length
-  if (!held) { tell(t('erase'), t('eraseNothing')); return }
+  try {
+    const n = readLog().length
+    const held = n || erasableKeys().length || (await store.metaKeys()).length
+    if (!held) { tell(t('erase'), t('eraseNothing')); return }
 
-  const last = n ? await store.getMeta('lastBackup') : null
-  const warn = !n ? ''
-    : last
-      ? t('eraseLastBackup', { date: new Date(last.at).toLocaleDateString(LOC(), inZone()), n: last.count, entries: t(last.count === 1 ? 'entryOne' : 'entryMany'), m: n })
-      : t('eraseNoBackup')
+    const last = n ? await store.getMeta('lastBackup') : null
+    const warn = !n ? ''
+      : last
+        ? t('eraseLastBackup', { date: new Date(last.at).toLocaleDateString(LOC(), inZone()), n: last.count, entries: t(last.count === 1 ? 'entryOne' : 'entryMany'), m: n })
+        : t('eraseNoBackup')
 
-  const ok = await askConfirm(
-    t('erase'),
-    t('eraseConfirm', { n, entries: t(n === 1 ? 'entryOne' : 'entryMany'), warn }).replace(/\n{3,}/g, '\n\n'),
-    t('eraseGoOn'), true,
-  )
-  if (!ok) return
+    const ok = await askConfirm(
+      t('erase'),
+      t(OWN() ? 'eraseConfirmOwn' : 'eraseConfirm', { n, entries: t(n === 1 ? 'entryOne' : 'entryMany'), warn }).replace(/\n{3,}/g, '\n\n'),
+      t('eraseGoOn'), true,
+    )
+    if (!ok) return
 
-  const word = t('eraseWord')
-  if (!(await askWord(t('erase'), t('eraseTypeWord', { word }), word))) {
-    tell(t('erase'), t('eraseAborted'))
+    const word = t('eraseWord')
+    if (!(await askWord(t('erase'), t('eraseTypeWord', { word }), word))) {
+      tell(t('erase'), t('eraseAborted'))
+      return
+    }
+
+    await chainWrite(async () => {
+      await store.eraseAll()
+      LOG = await store.readAll().catch(() => [])
+    })
+  } catch {
+    // Nothing is gone: the erase is all or nothing. It used to stop here without
+    // a word, and he may be about to hand on the phone.
+    tell(t('erase'), t('eraseFailed'))
     return
   }
-
-  await chainWrite(async () => {
-    await store.eraseAll()
-    LOG = await store.readAll()
-  })
   for (const k of erasableKeys()) localStorage.removeItem(k)
 
   // What the screen still holds from before.
@@ -2566,22 +3728,24 @@ async function resetEverything() {
   if (!$('#view-radar').hidden) paintRadar()
   CERTS = []
   PAYDAY = null
+  PAYCHECKS = []
   PUNCH = null
+  WAITING = []
+  clockForm = null
   punchMeta = null
-  punchUndo = null
   punchNoteLine = ''; punchNoteOff = false
   clearInterval(punchTimer)
   $('#punchSummary').hidden = true
   paintPunch()
   $('#appTitle').textContent = t('yourHours')
-  $('#fRate').value = CONTRACT?.wages?.baseRate ? CONTRACT.wages.baseRate.toFixed(2) : ''
+  $('#fRate').value = !OWN() && CONTRACT?.wages?.baseRate ? CONTRACT.wages.baseRate.toFixed(2) : ''
   paintHours()
   // The log-changed listeners re-read the cards (none now) and rebuild the
   // phone's card warnings from that, and take down any radar match.
   logChanged()
   paintEntries()
   paintNotices()
-  tell(t('erase'), t('eraseDone'))
+  tell(t('erase'), t(OWN() ? 'eraseDoneOwn' : 'eraseDone'))
 }
 
 /* ============================ notices ============================ */
@@ -2589,6 +3753,13 @@ async function resetEverything() {
 // shown, so it is styled and attributed differently on purpose. Dismissals live
 // on the device; nobody learns who read what, because there is nowhere to send
 // that and no reason to want it. Answers how many it put on the screen.
+
+// The list of what he put away grows by what he just put away: read again at
+// the tap, one tap at a time. Two quick taps each wrote the list as it was
+// before either, and the first notice came back.
+const putAway = serial()
+const alsoSeen = (k, ids) => putAway(async () =>
+  store.setMeta(k, [...new Set([...((await store.getMeta(k)) ?? []), ...ids])]))
 
 async function paintNotices() {
   try { return await paintNoticeRows() } finally { foldStatus() }
@@ -2601,11 +3772,14 @@ const noticeText = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
 // One line on the Log tab: who it is from and the title. The body, which can
 // run to a dozen lines, opens in the sheet when he asks for it, in his
 // language, with its link.
+let noticeLook = 0
 async function paintNoticeRows() {
+  const look = ++noticeLook
   const board = $('#noticeBoard')
   const notices = await fetch('./data/notices.json').then((r) => r.json()).catch(() => [])
   const seen = new Set((await store.getMeta('noticesSeen')) ?? [])
   const live = liveNotices(notices, { platform: NATIVE ? 'ios' : 'web', today: dayKey(), seen })
+  if (look !== noticeLook) return live.length // a later look draws it
   if (!live.length) { board.innerHTML = ''; return 0 }
 
   board.innerHTML = live.map((n, i) => `<article class="notice notice-row">
@@ -2616,7 +3790,7 @@ async function paintNoticeRows() {
 
   $$('#noticeBoard [data-read]').forEach((b) => b.addEventListener('click', () => openNotice(live[Number(b.dataset.read)])))
   $$('#noticeBoard [data-seen]').forEach((b) => b.addEventListener('click', async () => {
-    await store.setMeta('noticesSeen', [...seen, b.dataset.seen])
+    await alsoSeen('noticesSeen', [b.dataset.seen])
     paintNotices()
   }))
   return live.length
@@ -2675,7 +3849,8 @@ async function loadCerts() {
   const saved = await store.getMeta('certs')
   CERTS = Array.isArray(saved) ? saved.filter((c) => c && typeof c === 'object') : []
 }
-async function saveCerts() { await store.setMeta('certs', CERTS); paintCards(); syncNativeCertAlerts() }
+// What the list shows afterwards is what is really kept.
+async function saveCerts() { try { await store.setMeta('certs', CERTS) } finally { await loadCerts().catch(() => {}); paintCards(); syncNativeCertAlerts() } }
 
 // Both places a card shows, each on its own guard.
 function paintCards() {
@@ -2802,8 +3977,10 @@ function paintCerts() {
     body.innerHTML = `<div class="card pad">
       <p class="lede" style="margin:0 0 .6rem">${t('certEmptyLede')}</p>
       <p class="note" style="margin:0">${t('certEmptyBody')}</p>
-      <p class="note">${t('certEmptyBody2')}</p>
+      <p class="note" style="margin:.65rem 0 0">${t('certEmptyBody2')}</p>
+      <button type="button" class="primary" id="btnFirstCert">${t('certFirst')}</button>
     </div>`
+    $('#btnFirstCert').addEventListener('click', addCertFlow)
     return
   }
 
@@ -2822,7 +3999,7 @@ function paintCerts() {
       const note = certNote(ct.id)
       return `<div class="cert ${st.state}">
         <div class="cert-main">
-          <div class="cert-name">${esc(certName(ct.id))}</div>
+          <div class="cert-name">${esc(certName(ct.id)).replace(/\d+-\p{L}+/gu, '<span class="whole">$&</span>')}</div>
           <div class="cert-meta">${t('issued')} ${esc(fmtCardDate(c.issued))}${certPeriod(c, ct)}</div>
           ${c.number ? `<div class="cert-num">${esc(c.number)}</div>` : ''}
           ${st.state === 'nodate' ? `<button type="button" class="cert-fix" data-date="${esc(c.id)}">${t('certAddDate')}</button>` : ''}
@@ -2832,8 +4009,8 @@ function paintCerts() {
           <div class="cert-exp">${st.exp && st.state !== 'superseded' ? esc(fmtCardDate(st.exp)) : '—'}</div>
         </div>
         <button class="cert-del" type="button" data-del="${esc(c.id)}" aria-label="${esc(t('removeCardLabel'))}">&times;</button>
-      </div>
-      ${note ? `<p class="cert-note">${esc(note)}</p>` : ''}`
+        ${note ? `<p class="cert-note">${esc(note)}</p>` : ''}
+      </div>`
     }).join('')}
     <p class="note">${t('certNote')}</p>`
 
@@ -2974,6 +4151,7 @@ function radarMine() {
 async function paintRadarBanner() {
   const nag = $('#radarNag')
   if (!nag || !RADAR) return
+  if (OWN()) { nag.hidden = true; return }
   const matches = radarMatches()
   const seen = new Set((await store.getMeta('radarSeen')) ?? [])
   const fresh = matches.filter((m) => m.docketNumber && !seen.has(m.docketNumber))
@@ -3006,14 +4184,14 @@ async function paintRadarBanner() {
         title: t('radarKicker'),
         body: `${unseen[0].plaintiff} v. ${unseen[0].defendant}`,
       })
-      await store.setMeta('radarNotified', [...notified, ...unseen.map((m) => m.docketNumber)])
+      await alsoSeen('radarNotified', unseen.map((m) => m.docketNumber))
     }
   }
   $('#radarGo').addEventListener('click', () =>
     $$('.tabs button').find((b) => b.dataset.go === 'radar')?.click())
   $('#radarX').addEventListener('click', async () => {
     nag.hidden = true
-    await store.setMeta('radarSeen', [...seen, ...fresh.map((f) => f.docketNumber)])
+    await alsoSeen('radarSeen', fresh.map((f) => f.docketNumber))
   })
 }
 
@@ -3116,18 +4294,22 @@ function applyStatic() {
   const tabT = { log: 'tabLog', certs: 'tabCards', local: 'tabLocal', fund: 'tabPension', radar: 'tabRadar' }
   $$('.tabs button').forEach((b) => { const sp = $('span', b); if (sp) sp.textContent = t(tabT[b.dataset.go] ?? '') })
   const spans = $$('.entry .line > span')
-  if (spans.length >= 3) { spans[0].textContent = t('date'); spans[1].textContent = t('rate'); spans[2].textContent = t('contractor') }
+  if (spans.length >= 3) { spans[0].textContent = t('date'); spans[1].textContent = t('rate'); spans[2].textContent = t(OWN() ? 'ownJob' : 'contractor') }
   const scaleBtn = $('#btnScale'); if (scaleBtn) scaleBtn.textContent = t('scale')
   const dayT = { weekday: 'dayWeekday', saturday: 'daySaturday', sunday: 'daySunday', fourTens: 'dayFourTens' }
   $$('.daytype button').forEach((b) => { b.textContent = t(dayT[b.dataset.day] ?? '') })
   const unit = $('.hh-unit'); if (unit) unit.textContent = t('hoursWorked')
+  $('#formTitle').textContent = t('ownForm')
+  $('#dToday').textContent = t('ownToday')
+  $('#dYesterday').textContent = t('ownYesterday')
   $('#btnSave').textContent = t('logIt')
   $('#saveHint').textContent = t('sealedHint')
-  $('#fContractor').placeholder = t('contractorPh')
-  $('#fNote').placeholder = t('notePh')
+  $('#fContractor').placeholder = t(OWN() ? 'ownJobPh' : 'contractorPh')
+  $('#fNote').placeholder = t(OWN() ? 'ownNotePh' : 'notePh')
+  $('#fRate').placeholder = t('ratePh')
   $('#fNoteLabel').textContent = t('noteLabel')
   const mic = $('.mic-text'); if (mic) mic.textContent = t('micIdle')
-  const bankedK = $('.banked-k'); if (bankedK) bankedK.textContent = t('bankedK')
+  const bankedK = $('.banked-k'); if (bankedK) bankedK.textContent = t(OWN() ? 'weekK' : 'bankedK')
   const grossOut = $('#grossOut'); if (grossOut) grossOut.dataset.k = t('gross')
   $$('.recent > h2').forEach((h) => { h.textContent = t('recent') })
   const certHead = $('#view-certs .vhead')
@@ -3144,7 +4326,7 @@ function applyStatic() {
   // What a screen reader says for each control, in his language.
   const aria = {
     '#appTitle': 'ariaTitle', '#btnSettings': 'settings', '#btnScale': 'ariaScale', '.daytype': 'ariaDayType',
-    '#hMinus': 'ariaFewer', '#hPlus': 'ariaMore', '#calPrev': 'ariaPrevMonth', '#calNext': 'ariaNextMonth',
+    '#hMinus': 'ariaFewer', '#hPlus': 'ariaMore', '#calPrev': 'ariaPrevMonth', '#calNext': 'ariaNextMonth', '.sheet-x': 'close',
   }
   for (const [sel, key] of Object.entries(aria)) $(sel)?.setAttribute('aria-label', t(key))
   // The calendar's weekday letters, Sunday first, from the phone's own
@@ -3178,13 +4360,12 @@ window.__splashDemo = () => {
 }
 
 const bootLog = initLog()
-initFilings()
-  .catch((e) => {
-    $('#localBody').innerHTML = `<p class="loading">Couldn't load filings: ${esc(e.message)}</p>`
-  })
+const bootFilings = () => initFilings()
+  .catch((err) => { console.warn('filings', err); localFailed(bootFilings) })
   .then(paintOvertimeWarning)
   .then(() => bootLog)
   .then(() => paintRadarBanner())
   .catch(() => {})
+bootFilings()
   .then(() => SPLASH_MIN)
   .then(hideSplash)

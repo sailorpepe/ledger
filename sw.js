@@ -28,7 +28,7 @@
  * never touched a network.
  */
 
-const VERSION = 'ledger-1.0-b9'
+const VERSION = 'ledger-1.2-b4'
 const SHELL = `${VERSION}-shell`
 const DATA = 'ledger-data'
 
@@ -53,6 +53,9 @@ const SHELL_FILES = [
   './notices.js',
   './report.js',
   './backupnag.js',
+  './week.js',
+  './timesheet.js',
+  './payday.js',
   './style.css',
   './manifest.json',
   './icons/icon-192.png',

@@ -37,8 +37,11 @@ export function punchHours(spanHours, lunchWorked) {
   const span = Math.max(0, Number(spanHours) || 0)
   const worked = lunchWorked ? (lunchFloorLifts(span) ? LUNCH_FLOOR : span) : Math.max(0, span - 0.5)
   const exact = +worked.toFixed(2)
-  return { exact, total: Math.min(24, Math.round(exact * 2) / 2) }
+  return { exact, total: toHalfHour(exact) }
 }
+
+// The form's hours for a punched day, the union's and just his own.
+export const toHalfHour = (exact) => Math.min(24, Math.round(exact * 2) / 2)
 
 // What the note can honestly say about a day worked through the eating
 // period. clock is the span punched, cut to the tenth so it never reads more

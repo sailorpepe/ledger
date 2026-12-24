@@ -75,10 +75,11 @@ function offsetAt(ms, zone) {
 }
 
 // The moment a zone's wall clock reads y-m-d hh:mm. Where the clock reads it
-// twice (the fall-back hour) it is the first time; where it never does (the
-// spring-forward hour) it is pushed on by the hour skipped. That is what the
-// phone's own Date does, so a zone set in Settings and the phone's zone agree.
-function fromWall(y, mo, d, hh, mi, zone) {
+// twice (the fall-back hour) it is the first time, or the second when `last`
+// is asked for; where it never does (the spring-forward hour) it is pushed on
+// by the hour skipped. That is what the phone's own Date does, so a zone set in
+// Settings and the phone's zone agree.
+function fromWall(y, mo, d, hh, mi, zone, last = false) {
   const wall = Date.UTC(y, mo - 1, d, hh, mi)
   if (isNaN(wall)) return null
   const before = offsetAt(wall - DAY_MS, zone), after = offsetAt(wall + DAY_MS, zone)
@@ -86,7 +87,7 @@ function fromWall(y, mo, d, hh, mi, zone) {
   const fits = (off) => offsetAt(wall - off, zone) === off
   const a = fits(before) ? wall - before : null
   const b = fits(after) ? wall - after : null
-  if (a != null && b != null) return new Date(Math.min(a, b))
+  if (a != null && b != null) return new Date(last ? Math.max(a, b) : Math.min(a, b))
   return new Date(a ?? b ?? wall - before)
 }
 
@@ -159,27 +160,31 @@ export function addDays(key, n) {
 // A wall-clock time on a calendar day in the log's zone: '2026-11-01' at
 // '06:00' is six in the morning in Chicago that day, whatever the UTC offset
 // happens to be and wherever the phone is set.
-export function atLocal(dayKey, hhmm = '12:00', zone = zoneId()) {
+export function atLocal(dayKey, hhmm = '12:00', zone = zoneId(), last = false) {
   const [y, m, d] = String(dayKey).split('-').map(Number)
   const [hh, mm] = String(hhmm).split(':').map(Number)
   if (![y, m, d, hh, mm].every(Number.isInteger)) return null
-  return fromWall(y, m, d, hh, mm, zone)
+  return fromWall(y, m, d, hh, mm, zone, last)
 }
 
 // The finish of a shift whose punch-out was missed. The member types a time,
 // not a date: it falls on the day he punched in, in the log's zone, and a time
 // earlier than the punch-in means the shift ran past midnight into the next
 // day. The next day is a calendar step, not 24 hours, so a shift across the
-// November fall-back comes out to the hours actually worked. Compared to the
-// minute, so a punch-in at 7:00:40 and a typed 7:00 never become a 24-hour day.
+// November fall-back comes out to the hours actually worked. That night the
+// clock shows 1:00 to 1:59 twice: in at 1:50 and out at 1:20 is half an hour,
+// not a day and a half hour. Compared to the minute, so a punch-in at 7:00:40
+// and a typed 7:00 never become a 24-hour day.
 export function finishAfter(inAt, hhmm, zone = zoneId()) {
   const s = new Date(inAt)
   const [hh, mm] = String(hhmm).split(':').map(Number)
   if (isNaN(s) || !Number.isInteger(hh) || !Number.isInteger(mm)) return null
   const startMinute = Math.floor(s.getTime() / 60000) * 60000
   const day = localDayKey(s, zone)
-  const out = atLocal(day, hhmm, zone)
-  if (out && out.getTime() >= startMinute) return out
+  for (const last of [false, true]) {
+    const out = atLocal(day, hhmm, zone, last)
+    if (out && out.getTime() >= startMinute) return out
+  }
   return atLocal(addDays(day, 1), hhmm, zone)
 }
 

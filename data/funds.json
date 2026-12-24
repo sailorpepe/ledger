@@ -262,44 +262,60 @@
         {
           "title": "More than half of your pension contribution does not build your pension",
           "title_es": "Más de la mitad de tu aportación de pensión no construye tu pensión",
+          "title_pl": "Ponad połowa wpłaty na emeryturę nie powiększa twojej emerytury",
           "body_es": "Desde el 1 de junio de 2026 los contratistas pagan <b>$20.97</b> por hora al fondo, y solo los primeros <b>$9.25</b> cuentan para acumular tu beneficio — <b>$11.72 no cuentan</b>. Antes el tope era $9.00 por hora. Ese dinero está pagando el pasivo no financiado del fondo en vez de construir tu propio beneficio. Esto es normal en un plan que se está recuperando y está completamente declarado en el folleto del plan — solo que nunca se dice en voz alta.",
+          "body_pl": "Od 1 czerwca 2026 firmy wpłacają do funduszu <b>$20.97</b> za godzinę, ale do twojego świadczenia liczy się tylko pierwsze <b>$9.25</b> — <b>$11.72 się nie liczy</b>. Wcześniej limit wynosił $9.00 za godzinę. Te pieniądze idą na spłatę niepokrytych zobowiązań funduszu, a nie na twoje własne świadczenie. To normalne w planie, który wychodzi z dołka, i broszura planu w pełni to opisuje — tylko nikt nie mówi o tym głośno.",
           "ask_es": "¿Cuál es mi beneficio mensual acumulado a la edad normal de retiro, al día de hoy?",
+          "ask_pl": "Ile na dziś wynosi moje naliczone świadczenie miesięczne w normalnym wieku emerytalnym?",
           "body": "Since June 1, 2026 contractors pay <b>$20.97</b> an hour into the fund, and only the first <b>$9.25</b> counts toward your benefit — <b>$11.72 does not</b>. Before that the cap was $9.00 an hour. That money is paying down the fund's unfunded liability rather than building your own benefit. This is normal for a plan digging out and it is fully disclosed in the plan booklet — it is just never said out loud.",
           "ask": "What is my accrued monthly benefit at normal retirement age as of today?"
         },
         {
           "title": "Newer work earns a smaller percentage: 3 drops, plus a cap",
           "title_es": "El trabajo más nuevo gana un porcentaje más chico: 3 bajadas y un tope",
+          "title_pl": "Nowsza praca daje mniejszy procent: 3 obniżki i limit",
           "body_es": "Tu beneficio es un porcentaje de las aportaciones que hizo el patrón por ti: <b>6.7%</b> por trabajo entre junio de 1965 y mayo de 1984, <b>5%</b> de junio de 1984 a mayo de 2005, <b>3%</b> de junio de 2005 a mayo de 2010, y <b>1.5%</b> del 1 de junio de 2010 en adelante. Desde el 1 de junio de 2008 además hay un tope: solo cuenta la primera parte de la aportación de cada hora, <b>$9.25</b> por hora hoy. Por cada dólar que cuenta, el trabajo de hoy gana menos de la cuarta parte de lo que gana el trabajo de antes de junio de 1984: 1.5% contra 6.7%. Una hora trabajada hoy le suma como <b>13.9 centavos</b> al mes a tu pensión; en el año que empezó en junio de 2004, una hora sumaba 19.5 centavos.",
+          "body_pl": "Twoje świadczenie to procent tego, co pracodawcy wpłacili za ciebie: <b>6.7%</b> za pracę od czerwca 1965 do maja 1984, <b>5%</b> od czerwca 1984 do maja 2005, <b>3%</b> od czerwca 2005 do maja 2010 i <b>1.5%</b> od 1 czerwca 2010. Od 1 czerwca 2008 jest też limit: liczy się tylko pierwsza część wpłaty za każdą godzinę, dziś <b>$9.25</b> za godzinę. Z każdego dolara, który się liczy, dzisiejsza praca daje mniej niż ćwierć tego, co daje praca sprzed czerwca 1984: 1.5% wobec 6.7%. Godzina przepracowana dziś dodaje do twojej emerytury około <b>13.9 centa</b> miesięcznie; w roku, który zaczął się w czerwcu 2004, godzina dodawała 19.5 centa.",
           "ask_es": "¿Qué porcentaje y qué tope por hora se aplicaron a cada año de mis aportaciones?",
+          "ask_pl": "Jaki procent i jaki limit na godzinę zastosowano do każdego roku moich wpłat?",
           "body": "Your benefit is a percentage of the employer contributions made on your behalf: <b>6.7%</b> for work between June 1965 and May 1984, <b>5%</b> for June 1984 to May 2005, <b>3%</b> for June 2005 to May 2010, and <b>1.5%</b> from June 1, 2010 on. Since June 1, 2008 there is also a cap: only the first part of each hour's contribution counts, <b>$9.25</b> an hour today. Per dollar that counts, work today earns less than a quarter of what work before June 1984 earns: 1.5% against 6.7%. An hour worked today adds about <b>13.9 cents</b> a month to your pension; in the year that began June 2004, an hour added 19.5 cents.",
           "ask": "Which percentage and which hourly cap were applied to each year of my contributions?"
         },
         {
           "title": "100 or 500 hours in a plan year, or the year does not count",
           "title_es": "100 o 500 horas en el año del plan, o el año no cuenta",
+          "title_pl": "100 lub 500 godzin w roku rozliczeniowym, inaczej rok się nie liczy",
           "body_es": "Menos de <b>100 horas</b> en un año del plan (1 de junio al 31 de mayo) es una interrupción de servicio, o menos de <b>500 horas</b> si empezaste a trabajar bajo el plan el 1 de junio de 2004 o después. El tiempo fuera por enfermedad o lesión no cuenta como interrupción siempre que se haya avisado a los trustees, así que avísale al fondo por escrito. Antes de tener derechos adquiridos, cinco interrupciones seguidas te quitan el servicio que ya tenías; ya con derechos, tu beneficio acumulado está protegido. El registro de horas cuenta contra los dos mínimos.",
+          "body_pl": "Mniej niż <b>100 godzin</b> w roku rozliczeniowym (1 czerwca – 31 maja) to przerwa w stażu. Jeśli twoja praca w planie zaczęła się 1 czerwca 2004 lub później, przerwa w stażu to mniej niż <b>500 godzin</b>. Czas bez pracy z powodu choroby albo urazu nie jest przerwą w stażu, jeśli powiernicy zostali o tym powiadomieni, więc zgłoś to na piśmie do biura funduszu. Zanim nabędziesz prawo do emerytury, 5 przerw w stażu z rzędu odbiera ci dotychczasowy staż; gdy już masz nabyte prawo, twoje naliczone świadczenie jest chronione. Dziennik pracy liczy twoje godziny do obu progów.",
           "ask_es": "¿Cuántos años de servicio acreditado tengo, y ya tengo derechos adquiridos?",
+          "ask_pl": "Ile mam lat stażu emerytalnego i czy mam już nabyte prawo do emerytury?",
           "body": "Fewer than <b>100 hours</b> in a plan year (June 1 to May 31) is a break in service, or fewer than <b>500 hours</b> if you first worked under the plan on or after June 1, 2004. Time out sick or hurt is not a break as long as the trustees were notified, so tell the fund office in writing. Before you are vested, five breaks in a row cost you the service you had built up; once vested, your accrued benefit is protected. The hours log counts against both floors.",
           "ask": "How many years of credited service do I have, and am I vested?"
         },
         {
           "title": "30 years means you can go at any age",
           "title_es": "30 años y te puedes ir a cualquier edad",
+          "title_pl": "Po 30 latach stażu możesz iść na emeryturę w każdym wieku",
           "body_es": "El retiro normal es a los 65 años con 5 años de servicio, o a los 60 con 10. El retiro anticipado va de los 50 a los 59, con al menos 10 años de servicio, y una <b>reducción del 4% por cada año antes de los 60</b>. Pero un participante activo con <b>al menos 30 años de servicio, incluyendo al menos 16 años en este plan, recibe una pensión completa sin importar la edad</b> — esa cláusula vale muchísimo y es fácil pasarla por alto.",
+          "body_pl": "Normalna emerytura przysługuje w wieku 65 lat po 5 latach stażu albo w wieku 60 lat po 10 latach. Wcześniejsza emerytura jest możliwa w wieku 50–59 lat, przy co najmniej 10 latach stażu, z <b>obniżką o 4% za każdy rok poniżej 60</b>. Ale aktywny uczestnik z <b>co najmniej 30 latami stażu, w tym co najmniej 16 latami w tym planie, dostaje pełną emeryturę bez względu na wiek</b> — ta zasada jest bardzo dużo warta i łatwo ją przeoczyć.",
           "body": "Normal retirement is age 65 with 5 years, or age 60 with 10. Early retirement runs 50 to 59, with at least 10 years of service, and a <b>4% reduction for each year under 60</b>. But an active participant with <b>at least 30 years of service, including at least 16 years in this plan, gets an unreduced pension regardless of age</b> — that provision is worth a great deal and is easy to miss."
         },
         {
           "title": "There is a lump sum on top, and it went up",
           "title_es": "Hay un pago único además, y subió",
+          "title_pl": "Jest też jednorazowa wypłata — i wzrosła",
           "body_es": "Los participantes activos que se retiren a partir del 1 de junio de 1999 con <b>20 años o más</b> de servicio para el pago único reciben un pago único suplementario de <b>$1,000 por cada año de ese servicio en este plan</b>. Desde el 1 de junio de 2001, un año de ese servicio requiere 500 horas en el año del plan (antes eran 100), y necesitas al menos 5 años de aportaciones a este fondo. A partir del 1 de junio de 2024 el plan se modificó para subirlo a <b>$2,000 por cada año después de los 30</b>.",
+          "body_pl": "Aktywni uczestnicy, którzy przechodzą na emeryturę 1 czerwca 1999 lub później i mają <b>co najmniej 20 lat</b> stażu liczonego do jednorazowej wypłaty, dostają dodatkową jednorazową wypłatę: <b>$1,000 za każdy rok takiego stażu w tym planie</b>. Od 1 czerwca 2001 rok takiego stażu wymaga 500 godzin w roku rozliczeniowym (wcześniej 100), a do tego trzeba mieć co najmniej 5 lat wpłat do tego funduszu. Od 1 czerwca 2024 plan zmieniono i podniesiono tę kwotę do <b>$2,000 za każdy rok powyżej 30</b>.",
           "body": "Active participants retiring on or after June 1, 1999 with <b>20 or more years</b> of lump-sum service get a supplemental lump sum of <b>$1,000 for each year of lump-sum service in this plan</b>. Since June 1, 2001 a year of lump-sum service takes 500 hours in the plan year (100 before that), and you need at least 5 years of contributions to this fund. Effective June 1, 2024 the plan was amended to raise that to <b>$2,000 for each year beyond 30</b>."
         },
         {
           "title": "Disability pension exists at 10 years",
           "title_es": "Hay pensión por incapacidad a los 10 años",
+          "title_pl": "Renta inwalidzka przysługuje po 10 latach stażu",
           "body_es": "Un participante <b>total y permanentemente incapacitado</b> con al menos <b>10 años de servicio</b> tiene derecho al <b>80% de su beneficio acumulado de retiro normal</b>, y nunca menos de <b>$600</b> al mes. Con menos de 10 años de servicio esto no aplica.",
+          "body_pl": "Przy <b>całkowitej i trwałej niezdolności do pracy</b> i co najmniej <b>10 latach stażu</b> przysługuje <b>80% naliczonego świadczenia z normalnej emerytury</b>, ale nigdy mniej niż <b>$600</b> miesięcznie. Przy stażu krótszym niż 10 lat to nie obowiązuje.",
           "ask_es": "¿Cumplo con la definición del plan de total y permanentemente incapacitado, y cuánto servicio acreditado tengo?",
+          "ask_pl": "Czy spełniam definicję całkowitej i trwałej niezdolności do pracy z regulaminu planu i jaki mam staż emerytalny?",
           "body": "A participant who is <b>totally and permanently disabled</b> with at least <b>10 years of service</b> is entitled to <b>80% of their accrued normal retirement benefit</b>, and never less than <b>$600</b> a month. Under 10 years of service and this does not apply.",
           "ask": "Do I meet the plan definition of totally and permanently disabled, and what is my service credit?"
         }
@@ -599,8 +615,11 @@
     "assetsOverCurrentLiability": {
       "label": "Assets ÷ RPA '94 current liability (Schedule MB line 2c)",
       "label_es": "Activos ÷ pasivo corriente RPA '94 (Schedule MB línea 2c)",
+      "label_pl": "Aktywa ÷ zobowiązania bieżące RPA '94 (Schedule MB wiersz 2c)",
       "plain_es": "Esto NO es qué tan financiada está tu pensión. Es una medida deliberadamente pesimista que exige el IRS, calculada con una tasa de descuento que fija el gobierno — abajo del 3% en algunos años. Una tasa más baja hace que los beneficios futuros parezcan mucho más caros hoy, así que este número sale bajo en casi todos los planes multipatronales del país.",
+      "plain_pl": "To nie pokazuje, na ile pokryta jest twoja emerytura. To celowo pesymistyczna miara, której wymaga IRS, liczona przy stopie dyskontowej ustalanej przez rząd — w niektórych latach poniżej 3%. Przy niższej stopie przyszłe świadczenia wyglądają dziś na dużo droższe, więc ta liczba jest niska w prawie każdym planie wielu pracodawców w całym kraju.",
       "proof_es": "En Fox Valley, en el año del plan 2023 marcaba 35.72% con una tasa de 2.80%. Un año después marcaba 45.01% con 3.63%. El pasivo bajó $160 millones porque se movió la tasa obligatoria, no porque le pasara algo al fondo. En esos mismos dos años el porcentaje financiado real casi no se movió: de 78.9% a 78.3%.",
+      "proof_pl": "W funduszu Fox Valley w roku rozliczeniowym 2023 ten wskaźnik wynosił 35.72% przy stopie 2.80%. Rok później: 45.01% przy stopie 3.63%. Zobowiązania spadły o $160 milionów, bo zmieniła się narzucona stopa, a nie dlatego, że coś stało się z funduszem. Przez te same 2 lata prawdziwy procent pokrycia prawie się nie ruszył: z 78.9% na 78.3%.",
       "lookScary": true,
       "plain": "This is not how funded your pension is. It is a deliberately pessimistic measure the IRS requires, calculated at a discount rate the government sets — under 3% in some years. A lower rate makes future benefits look far more expensive today, so this number is low for nearly every multiemployer plan in the country.",
       "proof": "At Fox Valley, in plan year 2023 it read 35.72% at a 2.80% rate. One year later it read 45.01% at a 3.63% rate. The liability fell by $160 million because the mandated rate moved, not because anything happened to the fund. Over the same two years the real funded percentage barely budged: 78.9% to 78.3%."
@@ -608,8 +627,11 @@
     "fundedPercentage": {
       "label": "Funded percentage (Schedule MB line 4a)",
       "label_es": "Porcentaje financiado (Schedule MB línea 4a)",
+      "label_pl": "Procent pokrycia (Schedule MB wiersz 4a)",
       "plain_es": "Este sí es el bueno — activos actuariales entre pasivo acumulado. Vas a ver por todos lados que \"abajo de 80% significa en peligro\". Eso es una regla de dedo, no la prueba real. La ley exime a un plan abajo de 80% si su actuario proyecta que saldrá de la zona de peligro para el final del año 10 y el año anterior no estaba en peligro ni en estado crítico, y por eso un plan puede estar en 78% y aun así certificar zona verde.",
+      "plain_pl": "To jest ta prawdziwa liczba — aktuarialna wartość aktywów podzielona przez naliczone zobowiązania. Wszędzie trafisz na zdanie „poniżej 80% to zagrożenie”. To tylko reguła na oko, a nie test z przepisów. Prawo robi wyjątek dla planu poniżej 80%, jeśli jego aktuariusz przewiduje, że plan wyjdzie ze strefy zagrożenia w ciągu 10 lat, a rok wcześniej plan nie był ani zagrożony, ani krytyczny — dlatego plan z 78% może i tak być w zielonej strefie.",
       "proof_es": "El aviso anual de Fox Valley también imprime una segunda columna: financiado a valor de mercado, que sube y baja con la bolsa. Las dos son ciertas y casi nunca coinciden. Cuando alguien te diga un porcentaje financiado, pregunta de cuál columna y de qué 1 de junio.",
+      "proof_pl": "Roczne zawiadomienie funduszu Fox Valley ma też drugą kolumnę: pokrycie według wartości rynkowej, która rośnie i spada razem z giełdą. Obie kolumny są prawdziwe i rzadko się zgadzają. Jeśli ktoś poda ci procent pokrycia, zapytaj, z której kolumny i z 1 czerwca którego roku.",
       "lookScary": false,
       "plain": "This is the real one — actuarial assets divided by accrued liability. You will see \"below 80% means endangered\" repeated everywhere. That is a rule of thumb, not the test. The law excuses a plan under 80% if its actuary projects it will be out of endangered status by the end of the 10th year and it was not endangered or critical the year before, which is why a plan can sit at 78% and still certify green.",
       "proof": "Fox Valley's annual notice also prints a second column: funded on market value, which rises and falls with the stock market. Both are true and they rarely match. When someone quotes you a funded percentage, ask which column and which June 1."
@@ -617,28 +639,36 @@
     "creditBalance": {
       "label": "Credit balance in the funding standard account (line 9m)",
       "label_es": "Saldo a favor en la cuenta estándar de financiamiento (línea 9m)",
+      "label_pl": "Saldo dodatnie na rachunku minimalnego finansowania (wiersz 9m)",
       "plain_es": "Colchón. Un plan que ha aportado más de lo requerido lo va acumulando, y puede usarlo antes de siquiera acercarse a un déficit de financiamiento. Un saldo a favor grande es de las señales más fuertes de que un plan no está en problemas.",
+      "plain_pl": "Poduszka finansowa. Plan, do którego wpłacano więcej, niż trzeba, odkłada taką poduszkę i może z niej korzystać, zanim w ogóle zagrozi mu niedobór finansowania. Duża poduszka to jeden z najmocniejszych sygnałów, że plan nie ma kłopotów.",
       "lookScary": false,
       "plain": "Cushion. A plan that has been contributing more than required builds this up, and can draw on it before it would ever face a funding deficiency. A large positive credit balance is one of the strongest signs a plan is not in trouble."
     },
     "scheduleG": {
       "label": "Schedule G",
       "label_es": "Schedule G",
+      "label_pl": "Schedule G",
       "plain_es": "El anexo que solo se presenta cuando algo salió mal: préstamos en incumplimiento, arrendamientos en incumplimiento, transacciones que no estaban exentas. Si el Schedule G no viene adjunto en un reporte, es que no había nada que reportar. Fíjate si está antes de fijarte en cualquier otra cosa.",
+      "plain_pl": "Załącznik, który dołącza się tylko wtedy, gdy coś poszło nie tak: niespłacane pożyczki, zaległości w najmie, transakcje bez zwolnienia z zakazu. Jeśli w sprawozdaniu nie ma Schedule G, nie było nic do zgłoszenia. Sprawdź, czy jest dołączony, zanim sprawdzisz cokolwiek innego.",
       "lookScary": false,
       "plain": "The schedule that only gets filed when something went wrong: loans in default, leases in default, transactions that were not exempt. If Schedule G is absent from a filing, there was nothing to report. Check whether it is attached before you check anything else."
     },
     "auditorOpinion": {
       "label": "Independent accountant's opinion (Schedule H Part III)",
       "label_es": "Opinión del contador independiente (Schedule H Parte III)",
+      "label_pl": "Opinia niezależnego audytora (Schedule H część III)",
       "plain_es": "Cuatro respuestas posibles: sin salvedades, con salvedades, abstención, o adversa. Sin salvedades es limpia y es la que quieres. Cualquier otra es la señal más fuerte de todo el reporte y vale la pena preguntar de inmediato.",
+      "plain_pl": "Możliwe są 4 odpowiedzi: bez zastrzeżeń, z zastrzeżeniami, odmowa wydania opinii, negatywna. Bez zastrzeżeń to czysty audyt i tego właśnie chcesz. Każda inna to najpoważniejszy sygnał ostrzegawczy w całym sprawozdaniu i warto od razu o nią zapytać.",
       "lookScary": false,
       "plain": "Four possible answers: unmodified, qualified, disclaimer, adverse. Unmodified is clean and is what you want. Anything else is the loudest single signal in the entire filing and is worth asking about immediately."
     },
     "serviceProviderFees": {
       "label": "Payments to service providers (Schedule C)",
       "label_es": "Pagos a proveedores de servicios (Schedule C)",
+      "label_pl": "Płatności dla usługodawców (Schedule C)",
       "plain_es": "Los pagos grandes a administradores de inversiones, actuarios, abogados y auditores son normales y la ley exige declararlos. Júzgalos como porcentaje de los activos, no en dólares crudos. Una administración de inversiones que anda por el 0.4% de una cartera institucional diversificada es de lo más común.",
+      "plain_pl": "Duże płatności dla zarządzających inwestycjami, aktuariuszy, prawników i audytorów są normalne, a prawo wymaga, żeby je wykazać. Oceniaj je jako procent aktywów, a nie w samych dolarach. Zarządzanie inwestycjami za około 0.4% wartości zdywersyfikowanego portfela instytucjonalnego to nic niezwykłego.",
       "lookScary": true,
       "plain": "Large payments to investment managers, actuaries, lawyers, and auditors are normal and legally required to be disclosed. Judge them as a percentage of assets, not as raw dollars. Investment management running roughly 0.4% of a diversified institutional portfolio is ordinary."
     }

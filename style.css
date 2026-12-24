@@ -167,7 +167,7 @@ body {
   margin: 0;
   background: var(--paper);
   color: var(--ink);
-  font: 400 17px/1.5 ui-sans-serif, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font: 400 1.0625rem/1.5 ui-sans-serif, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
   padding-bottom: calc(var(--tabbar) + env(safe-area-inset-bottom));
   overscroll-behavior-y: none;
@@ -227,11 +227,11 @@ button { cursor: pointer; border: 0; background: none; }
 }
 
 .sheet { position: fixed; inset: 0; z-index: 90; display: flex; align-items: flex-end; }
-.sheet-scrim { position: absolute; inset: 0; background: rgba(0,0,0,.45); }
+.sheet-scrim { position: absolute; inset: 0; background: rgba(0,0,0,.45); touch-action: none; }
 .sheet-panel {
-  position: relative; width: 100%; max-height: 82vh; overflow-y: auto;
+  position: relative; width: 100%; max-height: 82vh; overflow-y: auto; overscroll-behavior: contain;
   background: var(--card); border-radius: var(--r-lg) var(--r-lg) 0 0;
-  padding: .6rem 1rem calc(1rem + env(safe-area-inset-bottom));
+  padding: 0 1rem calc(1rem + env(safe-area-inset-bottom));
   /* The resting transform must be stated explicitly. Without a `to` frame the
      panel can be left holding the from-state and sit below the fold. */
   transform: translateY(0);
@@ -241,16 +241,47 @@ button { cursor: pointer; border: 0; background: none; }
   from { transform: translateY(18%); opacity: .5 }
   to   { transform: translateY(0);   opacity: 1 }
 }
-.sheet-grab { width: 40px; height: 4px; border-radius: 99px; background: var(--line-2); margin: .35rem auto .8rem; }
-.sheet-panel h2 { margin: 0 0 .7rem; font-size: 1.15rem; font-weight: 680; letter-spacing: -.02em; }
+/* The handle, the title and the × stay in reach however long the list is.
+   The handle is there to be pulled: the sheet goes with the thumb (app.js). */
+.sheet-top {
+  position: sticky; top: max(0px, calc(var(--over, -999px) + env(safe-area-inset-top))); z-index: 2; touch-action: none;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: .75rem;
+  margin: 0 -1rem .25rem; padding: .55rem 1rem .5rem; background: var(--card);
+}
+/* What scrolls past the title does not come out above it. */
+.sheet-top::before { content: ""; position: absolute; inset: auto 0 100%; height: 100vh; background: inherit; }
+.sheet-grab { grid-column: 1 / -1; width: 40px; height: 5px; border-radius: 99px; background: var(--line-2); margin: .3rem auto .45rem; }
+.sheet-panel h2 { margin: 0; padding: .3rem 0; font-size: 1.15rem; font-weight: 680; letter-spacing: -.02em; }
+.sheet-x {
+  width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--sunk); color: var(--ink-2); font-size: 1.5rem; line-height: 1;
+}
+.sheet-x:active { color: var(--amber); }
+/* A row that does something looks like a button: its own ground and edge. */
 .sheet-row {
   display: flex; align-items: center; gap: .8rem; width: 100%;
-  padding: 1rem .85rem; border-radius: var(--r-sm);
+  padding: .85rem .95rem; border-radius: var(--r-sm);
   font-size: 1.05rem; font-weight: 560; text-align: left;
-  border: 1px solid transparent;
+  background: var(--sunk); border: 1px solid var(--line);
 }
-.sheet-row + .sheet-row { margin-top: 4px; }
-.sheet-row:active { background: var(--sunk); }
+.sheet-row + .sheet-row { margin-top: .5rem; }
+.sheet-row:active { border-color: var(--amber); }
+/* Settings: rows that belong together share one block under their heading, what
+   is set now stands on the right. */
+.sheet-group { margin: 1.15rem .15rem .45rem; font-size: .8rem; font-weight: 660; letter-spacing: .09em; text-transform: uppercase; color: var(--ink-2); }
+.sheet-group:first-child { margin-top: .35rem; }
+.sheet-set { background: var(--sunk); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+.sheet-set + .sheet-set { margin-top: 1.15rem; }
+.sheet-set .sheet-row { min-height: 58px; padding: .7rem .95rem; border: 0; border-radius: 0; background: none; }
+.sheet-set .sheet-row + .sheet-row { margin-top: 0; border-top: 1px solid var(--line); }
+.sheet-set .sheet-row:active { background: var(--card); }
+.sheet-set .sheet-row .swatch { width: 22px; height: 22px; border-radius: 7px; }
+.sheet-set .sheet-row .val { flex: 0 1 auto; font-size: .98rem; font-weight: 500; text-align: right; color: var(--ink-2); }
+.sheet-set .sheet-row::after {
+  content: ""; flex: none; width: .5rem; height: .5rem; margin-left: -.2rem;
+  border: solid var(--ink-3); border-width: 2px 2px 0 0; transform: rotate(45deg);
+}
+.sheet-set button:focus-visible { outline-offset: -3px; }
 .sheet-row.on { background: var(--amber-soft); border-color: color-mix(in srgb, var(--amber) 35%, transparent); color: var(--amber); font-weight: 680; }
 .sheet-row .sub { display: block; font-size: .82rem; font-weight: 480; color: var(--ink-2); margin-top: .1rem; }
 .sheet-row.on .sub { color: color-mix(in srgb, var(--amber) 75%, var(--ink)); }
@@ -494,6 +525,9 @@ button { cursor: pointer; border: 0; background: none; }
    "Sealed" is the confirmation, and a browser may dim a disabled button. */
 .primary:disabled { opacity: 1; cursor: default; }
 .micro { margin: .7rem 0 0; font-size: .85rem; color: var(--ink-3); line-height: 1.45; }
+/* The log would not open (startFailed in app.js): what the page says instead. */
+.start-failed h2 { margin: .2rem 0 .6rem; line-height: 1.2; }
+.start-failed p { margin: 0; color: var(--ink-2); line-height: 1.5; }
 /* Log it said no (refuse in app.js): the button says why for a moment, the
    line under it keeps saying it, and the hours box it points at lights up.
    The id beats every skin's .primary, and the size is the same on all of
@@ -524,7 +558,7 @@ button { cursor: pointer; border: 0; background: none; }
   font-size: 1.2rem; line-height: 1; display: grid; place-items: center;
 }
 .cal-nav:active { border-color: var(--amber); color: var(--amber); }
-.cal-dow, .cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.cal-dow, .cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .cal-dow span {
   text-align: center; font-size: .76rem; font-weight: 660; letter-spacing: .05em;
   color: var(--ink-3); padding-bottom: .3rem;
@@ -534,7 +568,8 @@ button { cursor: pointer; border: 0; background: none; }
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 1px; position: relative; overflow: hidden;
 }
-.cal-cell.pad { background: transparent; }
+/* No padding: .pad is also a card's, and it made the first columns wider. */
+.cal-cell.pad { background: transparent; padding: 0; }
 .cal-cell .dn { font-size: .7rem; color: var(--ink-3); font-family: var(--num); line-height: 1; }
 .cal-cell .dh { font-family: var(--num); font-size: .92rem; font-weight: 640; line-height: 1; }
 .cal-cell.has { background: color-mix(in srgb, var(--amber) var(--i, 20%), var(--sunk)); }
@@ -597,7 +632,7 @@ button { cursor: pointer; border: 0; background: none; }
 .tabs button {
   display: flex; flex-direction: column; align-items: center; gap: .18rem;
   padding: .65rem 0 .55rem; color: var(--ink-3);
-  font-size: .78rem; font-weight: 620; letter-spacing: .04em;
+  font-size: min(.78rem, max(12.48px, 3.7vw)); font-weight: 620; letter-spacing: .04em;
   transition: color .15s;
 }
 .tabs button.on { color: var(--amber); }
@@ -943,8 +978,6 @@ a { color: var(--amber); }
 .gear:active .gear-ic { background: var(--amber); }
 :root {
 }
-/* the destructive row reads as destructive */
-.sheet-row:last-child:has(+ .sheet-cancel) { color: var(--red); }
 
 /* scope of work */
 .scope summary {
@@ -988,6 +1021,25 @@ a { color: var(--amber); }
   line-height: 1.45; color: var(--ink-2);
 }
 .sform .primary { margin-top: .3rem; }
+/* A choice: a row of buttons that wraps, one pick. The radio itself is kept
+   for VoiceOver and the keyboard and drawn as the button around its word. */
+.schoice { border: 0; padding: 0; min-width: 0; }
+.schoice legend {
+  padding: 0; font-size: .82rem; font-weight: 640; letter-spacing: .05em;
+  text-transform: uppercase; color: var(--ink-3); margin-bottom: .4rem;
+}
+.schoice-opts { display: flex; flex-wrap: wrap; gap: .45rem; }
+.schoice-opts label { position: relative; }
+.schoice-opts input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.schoice-opts span {
+  display: block; min-height: 44px; padding: .65rem .95rem; border-radius: var(--r-sm);
+  background: var(--sunk); border: 1px solid transparent;
+  font-size: 1rem; font-weight: 600; color: var(--ink-2); line-height: 1.25;
+}
+.schoice-opts input:checked + span { border-color: var(--amber); color: var(--ink); box-shadow: inset 0 0 0 1px var(--amber); }
+.schoice-opts input:focus-visible + span { outline: 2px solid var(--amber); outline-offset: 2px; }
+.sfield[hidden] { display: none; }
+.sform-err { color: var(--red); font-weight: 600; margin: 0 0 .8rem; line-height: 1.4; }
 
 /* ---- header ----
    The gear sits on the baseline of a two-line block otherwise, and the editable
@@ -1068,6 +1120,10 @@ a { color: var(--amber); }
 
 /* ---- radar ---- */
 .tabs { grid-template-columns: repeat(5, 1fr); }
+/* "Just my own hours" (Settings): the union's parts of the app are left out,
+   and the tab bar holds the two tabs that are left. */
+:root[data-mode="own"] .union-only { display: none !important; }
+:root[data-mode="own"] .tabs { grid-template-columns: repeat(2, 1fr); }
 .ic-radar { -webkit-mask: var(--m-radar) center/contain no-repeat; mask: var(--m-radar) center/contain no-repeat; }
 :root {
   --m-radar: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.3" fill="none" stroke="black" stroke-width="1.9"/><path d="M12 12l6.2-6.6" fill="none" stroke="black" stroke-width="1.9" stroke-linecap="round"/><circle cx="15.4" cy="15" r="1.7"/></svg>');
@@ -1135,10 +1191,21 @@ a { color: var(--amber); }
 /* The plan-year card, compact: the number beside its label, so the hours
    and the meter sit above Punch in without pushing it off a small screen. */
 .banked { padding: 1rem 1.2rem 1rem; }
-.banked-main { display: grid; grid-template-columns: auto 1fr; column-gap: 1rem; align-items: center; }
-.banked-v { grid-column: 1; grid-row: 1 / span 2; font-size: clamp(2.4rem, 11vw, 3rem); margin: 0; }
-.banked-k { grid-column: 2; grid-row: 1; align-self: end; font-size: .78rem; }
-.banked-sub { grid-column: 2; grid-row: 2; align-self: start; font-size: .88rem; line-height: 1.35; }
+/* The heading has the card's width to itself: beside a number like 1,480.5 it
+   was squeezed onto three lines. */
+.banked-main { display: flex; flex-flow: row wrap; column-gap: 1rem; row-gap: .35rem; align-items: center; }
+.banked-k { flex: 1 0 100%; font-size: .78rem; }
+.banked-v { flex: none; font-size: clamp(2.4rem, 11vw, 3rem); margin: 0; }
+/* Beside the number while it has eight letters' room, under it when not. */
+.banked-sub { flex: 1 1 8rem; min-width: 0; font-size: .9rem; line-height: 1.35; }
+/* This week and the one before it. */
+.week-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: .85rem; padding-top: .8rem; border-top: 1px solid var(--line); }
+.week-pair > div + div { padding-left: 1rem; border-left: 1px solid var(--line); }
+.week-pair span { display: block; }
+.wk-k { font-size: .82rem; font-weight: 640; color: var(--ink-2); }
+.wk-v { display: block; font-family: var(--num); font-size: 1.6rem; font-weight: 660; line-height: 1.15; }
+.wk-v i { font-style: normal; font-size: .62em; font-weight: 600; color: var(--ink-2); }
+.wk-d { font-size: .82rem; color: var(--ink-2); }
 .banked .meter { margin-top: .75rem; }
 .banked .meter-note { margin-top: .5rem; font-size: .9rem; line-height: 1.4; }
 
@@ -1341,6 +1408,15 @@ button:focus-visible, a:focus-visible, select:focus-visible,
 /* The iPhone: content was riding up under the clock. The web tab bar already
    respects the bottom inset; the top needed the same courtesy. */
 body { padding-top: env(safe-area-inset-top, 0px); }
+/* What scrolls goes behind the phone's clock, not through it: the page's own
+   ground covers that strip, under a sheet and over everything else. */
+.shell::before {
+  content: ""; position: fixed; inset: var(--slid, 0px) 0 auto; z-index: 60; pointer-events: none;
+  height: calc(env(safe-area-inset-top, 0px) * 1.2);
+  background: linear-gradient(var(--paper) 83%, transparent);
+}
+.typing .tabs { visibility: hidden; }
+.whole { white-space: nowrap; }
 .top { padding-top: calc(env(safe-area-inset-top, 0px) + .7rem); margin-top: calc(-1 * env(safe-area-inset-top, 0px)); }
 
 /* remove control on a logged day — quiet until touched */
@@ -1356,9 +1432,14 @@ body { padding-top: env(safe-area-inset-top, 0px); }
 .sheet-row.danger { color: var(--red); }
 .sheet-row.danger .sub { color: var(--ink-2); }
 .sheet-row.danger:active { background: var(--red-soft); }
-/* a row that is only there to be read sits on its own ground, apart from the
-   rows that do something */
-.sheet-row.info { background: var(--sunk); font-weight: 600; }
+/* a row that is only there to be read is text on the sheet itself: no ground,
+   no edge, nothing that asks for a tap */
+.sheet-row.info { background: none; border: 0; border-radius: 0; padding: .7rem .15rem; font-weight: 600; }
+.sheet-row.info + .sheet-row.info { margin-top: 0; border-top: 1px solid var(--line); }
+.sheet-row.info .lbl { white-space: pre-line; }
+.sheet-row.info:not(:has(.sub)) { font-weight: 450; }
+/* something on a paycheck that may be a problem: marked, not alarmed */
+.sheet-row.info.warn { padding-left: .85rem; box-shadow: inset 4px 0 0 var(--amber); }
 
 /* ---- punch clock ----
    The optional way in: tap when you start, tap when you stop, and the day
@@ -1414,6 +1495,7 @@ body { padding-top: env(safe-area-inset-top, 0px); }
   border-radius: 0 8px 8px 0; padding: .6rem .7rem;
   color: var(--ink); margin: -.2rem 0 1rem; line-height: 1.45;
 }
+.punch-summary .linky { color: inherit; }
 
 /* ---- short day ----
    Art. 39 pays a laborer for showing up, not only for working, and almost
@@ -1884,7 +1966,7 @@ body { padding-top: env(safe-area-inset-top, 0px); }
 #view-fund .g-arc.g { stroke: var(--green); }
 #view-fund .g-num { font-size: 25px; font-weight: 700; fill: var(--ink); letter-spacing: -.02em; }
 #view-fund .g-k { font-size: 12.5px; font-weight: 400; fill: var(--ink-2); }
-#view-fund .verdict-txt { flex: 1 1 7.5rem; min-width: 0; }
+#view-fund .verdict-txt { flex: 1 1 7.5rem; min-width: min-content; }
 #view-fund .fchart { padding: .8rem .5rem .6rem; margin-bottom: .9rem; }
 #view-fund .fchart svg { display: block; width: 100%; height: auto; overflow: visible; }
 #view-fund .fc-grid { stroke: var(--line); stroke-width: 1; }
@@ -2059,8 +2141,11 @@ body { padding-top: env(safe-area-inset-top, 0px); }
 :root[data-theme="shield"] .pl-elapsed {
   align-self: end; font-family: var(--display); font-size: 3.3rem; font-weight: 800; letter-spacing: .01em; line-height: .95; white-space: nowrap;
 }
-/* Under 375 wide the clock shrinks to stay on its plate, ten hours and up included. */
-@media (max-width: 374px) { :root[data-theme="shield"] .pl-elapsed { font-size: calc((100vw - 185px) / 3.95); } }
+/* The clock stays on its plate at every width and text size, ten hours and up
+   included: 3.95 is how many times its own size eight characters are wide, the
+   rest is what stands beside them. In larger text the shield makes room. */
+:root[data-theme="shield"] .shield { width: calc(184px - 5rem); height: calc(184px - 5rem); }
+:root[data-theme="shield"] .pl-elapsed { font-size: min(3.3rem, calc((100vw - 188px + .2rem) / 3.95)); }
 :root[data-theme="shield"] .pl-elapsed::before { content: none; }
 :root[data-theme="shield"] .pl-elapsed i { display: inline-block; width: .56em; text-align: center; }
 :root[data-theme="shield"] .pl-elapsed i.c { width: .28em; }
@@ -2104,9 +2189,9 @@ body { padding-top: env(safe-area-inset-top, 0px); }
 :root[data-theme="shield"] .meter-fill { background: var(--ring-2); }
 
 /* the days: a block for the date, the name in sign lettering */
-:root[data-theme="shield"] .log-day { display: block; min-height: 6.6rem; padding: .9rem 1rem 1rem 5.25rem; }
+:root[data-theme="shield"] .log-day { display: block; min-height: 6.6rem; padding: .9rem 1rem 1rem min(5.25rem, 26.25vw); }
 :root[data-theme="shield"] .log-day > .log-when {
-  position: absolute; left: .8rem; top: .9rem; width: 3.5rem; margin: 0; padding: .35rem 0 .4rem;
+  position: absolute; left: min(.8rem, 4vw); top: .9rem; width: min(3.5rem, 17.5vw); margin: 0; padding: .35rem 0 .4rem;
   border: 2px solid var(--line-2); border-radius: 10px; background: var(--sunk);
 }
 /* Out of sight, still read out: the block beside it is a picture of the same date. */
@@ -2117,12 +2202,12 @@ body { padding-top: env(safe-area-inset-top, 0px); }
 }
 :root[data-theme="shield"] :is(.ld-dow, .ld-mon) { font-size: .8125rem; font-weight: 700; letter-spacing: .1em; line-height: 1.1; }
 :root[data-theme="shield"] .ld-day { font-size: 2rem; font-weight: 800; line-height: .9; color: var(--ink); }
-:root[data-theme="shield"] .log-co { font-family: var(--display); font-size: 1.45rem; font-weight: 800; letter-spacing: .01em; line-height: 1.08; text-transform: uppercase; padding-right: 2.2rem; }
+:root[data-theme="shield"] .log-co { font-family: var(--display); font-size: 1.45rem; font-weight: 800; letter-spacing: .01em; line-height: 1.08; text-transform: uppercase; padding-right: min(2.2rem, 11vw); }
 :root[data-theme="shield"] .log-hrs .gr { font-family: var(--display); font-size: 1.5rem; font-weight: 800; line-height: 1; }
 
 /* tab bar, pension ring, chart */
 :root[data-theme="shield"] .tabs { background: var(--sunk); border-top: 2px solid var(--line-2); }
-:root[data-theme="shield"] .tabs button { position: relative; font-size: .8125rem; font-weight: 700; letter-spacing: .1em; color: var(--ink-3); }
+:root[data-theme="shield"] .tabs button { position: relative; font-size: min(.8125rem, max(13px, 3.7vw)); font-weight: 700; letter-spacing: calc(.1em - (1rem - 16px) * .15); color: var(--ink-3); }
 @media (max-width: 21rem) { :root[data-theme="shield"] .tabs button { letter-spacing: .04em; } }
 :root[data-theme="shield"] .tabs button.on { color: var(--ink); font-weight: 800; }
 :root[data-theme="shield"] .tabs button.on::before {
@@ -2153,3 +2238,283 @@ body { padding-top: env(safe-area-inset-top, 0px); }
 @media (prefers-color-scheme: light) { :root:not([data-theme]) .notewrap { --ink-3: #5d636e; } }
 /* The calendar's day numbers, in the brighter supporting ink. */
 .cal-cell .dn { color: var(--ink-2); }
+
+/* ---- payday check (Just my own hours) ----
+   The week card's paid leave line sits under its links, on its own line. */
+.week-leave { display: block; margin-top: .5rem; }
+/* Automatic in daylight: the sheet's supporting grey (a paycheck's details,
+   the choice buttons) dark enough to read on its grey rows, 7:1. */
+@media (prefers-color-scheme: light) { :root:not([data-theme]) #sheet { --ink-2: #474c54; } }
+
+/* The rate, until there is one. A new install in own-hours mode starts with
+   none, and without it Ledger counts the hours but not the pay, nor checks a
+   paycheck: the row glows in the skin's focus colour until a number is typed
+   (paintHours sets .need). It holds still when the OS asks for less motion. */
+.line.need { position: relative; }
+.line.need > span { color: var(--amber); }
+.line.need::after {
+  content: ""; position: absolute; inset: .2rem -.5rem; border-radius: 10px;
+  box-shadow: 0 0 0 2px var(--amber), 0 0 16px 2px var(--amber);
+  pointer-events: none; animation: rateGlow 2.4s ease-in-out infinite;
+}
+@keyframes rateGlow { 0%, 100% { opacity: .95 } 50% { opacity: .35 } }
+@media (prefers-reduced-motion: reduce) { .line.need::after { animation: none; opacity: .85 } }
+/* Shield sets its row labels in its own colour, so it names the glow again. */
+:root[data-theme="shield"] .line.need > span { color: var(--amber); }
+/* "$ an hour" in words, not in the number face the rate itself is set in. */
+#fRate:placeholder-shown:not([data-num-ph]) { font-family: inherit; letter-spacing: 0; }
+
+/* What a form is for, above its first question (the paycheck check). */
+.sform-intro { margin: 0 0 1rem; font-size: .95rem; line-height: 1.5; color: var(--ink-2); }
+.sform-intro p { margin: 0 0 .3rem; }
+.sform-intro ul { margin: 0; padding-left: 1.2rem; list-style: disc; }
+.sform-intro li { margin: .1rem 0; }
+
+/* ---- clearer screens (1.2) ---- */
+/* An app, not a document: a tap and a quick swipe, or a gloved thumb that
+   rests, marked the words blue instead of moving the page. What he may want to
+   copy can still be marked: what he types, what he logged, the messages, and
+   all of the pages that are there to be read (Local, Pension, Radar). */
+:is(#view-log, #view-certs, .tabs, .sheet) { -webkit-user-select: none; user-select: none; }
+:is(#view-log, #view-certs, .sheet) :is(input, textarea, [contenteditable], .log-co, .log-note, .log-meta, .cert-num, .sheet-row.info, .sform-intro) {
+  -webkit-user-select: text; user-select: text;
+}
+
+/* Who he worked for, one tap: while the field is empty the last three stand
+   under it in one row that slides, so it never takes more than a line. */
+.sug.idle { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: -.1rem; padding-inline: .2rem; }
+.sug.idle::-webkit-scrollbar { display: none; }
+.sug.idle button { flex: none; }
+
+/* A logged day: the hours, the premium hours under them, his note, the seal.
+   The premium hours used to break in the middle beside the pay. */
+.log-hrs .lh-dot { display: none; }
+.log-hrs .ot, .log-hrs .dt { display: block; }
+.log-meta { font-family: inherit; }
+.log-meta > span { white-space: nowrap; }
+.log-meta .lm-punch { display: block; }
+.log-meta .lm-hash { font-family: var(--num); }
+
+/* The kind of day that is picked: dark on dark, it could not be told from the
+   other three. Now it is drawn like Log it. */
+:root:is([data-theme="dark"], [data-theme="america"]) .daytype button.on { background: var(--ink); color: var(--paper); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) .daytype button.on { background: var(--ink); color: var(--paper); } }
+
+/* Larger text on a narrow phone: what must stay whole grows only as far as the
+   phone is wide. A number cut off at the edge is worse than a smaller one. */
+.wk-v { white-space: nowrap; }
+.cal-cell .dn { font-size: min(.7rem, 3.4vw); }
+.cal-cell .dh { font-size: min(.92rem, 4.1vw); }
+:is(#view-local, #view-fund, #view-radar) .card > table {
+  --fs-body: min(1.0625rem, 5.2vw); --fs-sub: min(.9375rem, 4.6vw); --fs-ref: min(.8125rem, 4vw);
+}
+:is(#view-local, #view-fund, #view-radar) .card > table.side :is(th, td) { padding-inline: min(.6rem, 2.5vw); }
+@media (max-width: 22rem) { .log-meta > span { white-space: normal; } }
+
+/* What the calendar's marks mean, only when the month has them. */
+.cal-key { display: flex; flex-wrap: wrap; gap: .2rem 1.1rem; margin: .7rem 0 0; font-size: .88rem; color: var(--ink-2); }
+.cal-key span { display: inline-flex; align-items: center; gap: .45rem; }
+.cal-key i { font-style: normal; line-height: 1; }
+.cal-key .k-prem { width: 8px; height: 8px; border-radius: 50%; background: var(--red); }
+.cal-key .k-pay { font-size: .8rem; color: var(--green); }
+.cal-nav { width: 44px; height: 44px; font-size: 0; }
+.cal-nav::before { content: ""; position: absolute; inset: 0; margin: auto; width: .72rem; height: .72rem; border: solid currentColor; border-width: 3px 3px 0 0; }
+#calPrev::before { transform: translateX(.18rem) rotate(-135deg); }
+#calNext::before { transform: translateX(-.18rem) rotate(45deg); }
+
+/* A card's note belongs to its card: inside it, under a line. */
+.cert { flex-wrap: wrap; }
+.cert .cert-note { flex: 1 0 100%; margin: .15rem 0 0; padding-top: .6rem; border-top: 1px solid var(--line); }
+#btnFirstCert { margin-top: 1.1rem; line-height: 1.15; }
+:root[data-theme="shield"] #btnFirstCert { font-size: min(1.65rem, 6.3vw); }
+
+/* Just my own hours: with the union's parts left out, the boxes touched. */
+:root[data-mode="own"] .hero-hours { margin-top: 1rem; }
+:root[data-mode="own"] .tally { margin-bottom: 1rem; }
+
+/* The sheet, inside a block of settings and out of it. */
+.sheet-row .lbl { flex: 1 1 auto; min-width: 0; }
+.sheet-set .swatch { order: 1; }
+.sheet-set .val { order: 2; }
+.sheet-set .sheet-row::after { order: 3; }
+.sheet-set .sheet-row.danger { background: none; }
+.sheet-set .sheet-row.danger::after { border-color: var(--red); }
+/* The one that is picked has a check mark, not only a colour. */
+#sheetBody > .sheet-row.on::after {
+  content: ""; flex: none; width: .5rem; height: .95rem; margin: -.25rem .25rem 0 0;
+  border: solid currentColor; border-width: 0 3px 3px 0; transform: rotate(45deg);
+}
+:root[data-theme="shield"] :is(.sheet-group, .wk-k) { font-family: var(--display); font-weight: 700; font-size: .9375rem; letter-spacing: .09em; text-transform: uppercase; }
+:root[data-theme="shield"] .wk-k { font-size: min(.9375rem, 4.4vw); }
+:root[data-theme="shield"] .wk-v { font-family: var(--display); font-size: min(1.9rem, 8.4vw); font-weight: 800; line-height: 1.1; }
+:root[data-theme="shield"] #sheetTitle { font-size: 1.45rem; letter-spacing: .01em; line-height: 1.1; }
+:root[data-theme="shield"] .log-co { font-size: min(1.34rem, 6.4vw); }
+/* Shield keeps the punch clock above the page, so the day's form starts with
+   its date: without the empty head where the clock stands in the other skins. */
+:root[data-theme="shield"] .entry { padding-top: .5rem; }
+/* The first fund on Radar follows the round corners of its card. */
+#view-radar .radar-fund:first-child { border-radius: var(--r) var(--r) 0 0; }
+/* The phone's own controls (its keyboard, the date wheel) go dark with the page. */
+:root:is([data-theme="america"], [data-theme="dark"], [data-theme="jobsite"]) { color-scheme: dark; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) { color-scheme: dark; } }
+/* A hint longer than its box ends in dots, not in the middle of a letter. */
+.line input:placeholder-shown { text-overflow: ellipsis; }
+@media (max-width: 22rem) { #fContractor::placeholder { font-size: .92em; } }
+
+/* ============================ just my own hours ============================
+   The same app for someone who only keeps his own hours: his week as seven
+   bars, the pay beside the hours, buttons for what he does with it, a form
+   with boxes to fill in, and his days under the week a paycheck covers. The
+   union's side keeps its look: every rule here starts from his mode. */
+:root:not([data-mode="own"]) .own-only { display: none !important; }
+/* Hours are the skin's quiet colour and overtime its loud one, in every skin:
+   the orange on a bar is the orange of the words "at time and a half". */
+:root[data-mode="own"] { --bar: var(--ink-2); --bar-2: color-mix(in srgb, var(--ink-2) 55%, var(--card)); --late: var(--amber); --face: inherit;
+  /* quiet words on the darker boxes: still 4.5 to 1 in every skin */
+  --quiet: color-mix(in srgb, var(--ink) 74%, var(--sunk)); }
+:root[data-mode="own"]:is([data-theme="shield"], [data-theme="jobsite"]) { --bar: #9cc3ff; --bar-2: #2f66bd; }
+:root[data-mode="own"][data-theme="america"] { --bar: #e4edff; --bar-2: #6f98d6; }
+:root[data-mode="own"][data-theme="sun"] { --bar: #000000; --bar-2: #444444; --late: #d35400; }
+:root[data-mode="own"][data-theme="shield"] { --face: var(--display); --quiet: var(--ink-2); }
+
+.ic-send, .ic-pay, .ic-ot, .ic-leave, .ic-hat, .ic-me { display: block; flex: none; width: 1.5rem; height: 1.5rem; background: currentColor; }
+.ic-send  { -webkit-mask: var(--m-send)  center/contain no-repeat; mask: var(--m-send)  center/contain no-repeat; }
+.ic-pay   { -webkit-mask: var(--m-pay)   center/contain no-repeat; mask: var(--m-pay)   center/contain no-repeat; }
+.ic-ot    { -webkit-mask: var(--m-ot)    center/contain no-repeat; mask: var(--m-ot)    center/contain no-repeat; }
+.ic-leave { -webkit-mask: var(--m-leave) center/contain no-repeat; mask: var(--m-leave) center/contain no-repeat; }
+.ic-hat   { -webkit-mask: var(--m-hat)   center/contain no-repeat; mask: var(--m-hat)   center/contain no-repeat; }
+.ic-me    { -webkit-mask: var(--m-me)    center/contain no-repeat; mask: var(--m-me)    center/contain no-repeat; }
+:root {
+  --m-send:  url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 15.5V3.5M7.6 7.6L12 3.2l4.4 4.4M7 11H5.6A1.6 1.6 0 0 0 4 12.600v6.800A1.6 1.6 0 0 0 5.600 21h12.800a1.600 1.600 0 0 0 1.600-1.600v-6.800a1.600 1.600 0 0 0-1.600-1.600H17" fill="none" stroke="black" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>');
+  --m-pay:   url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.200" fill="none" stroke="black" stroke-width="1.900"/><path d="M15 9.300c-.4-1.100-1.500-1.700-3-1.700-1.700 0-2.900.8-2.900 2.100 0 2.900 6 1.500 6 4.500 0 1.400-1.300 2.200-3.100 2.200-1.600 0-2.800-.6-3.200-1.800M12 5.800v12.400" fill="none" stroke="black" stroke-width="1.700" stroke-linecap="round"/></svg>');
+  --m-ot:    url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19.300 12.200A8.200 8.200 0 1 1 12.300 4.900M11.200 8.800V13l2.900 1.900M18.800 2.800v6M15.800 5.800h6" fill="none" stroke="black" stroke-width="1.900" stroke-linecap="round" stroke-linejoin="round"/></svg>');
+  --m-leave: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.100" fill="none" stroke="black" stroke-width="1.900"/><path d="M12 2.600v2.200M12 19.200v2.200M2.600 12h2.200M19.200 12h2.200M5.400 5.400l1.500 1.500M17.100 17.100l1.500 1.500M18.600 5.400l-1.500 1.500M6.900 17.100l-1.500 1.500" fill="none" stroke="black" stroke-width="1.900" stroke-linecap="round"/></svg>');
+  --m-hat:   url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2.600 16.600h18.800v2.200H2.600zM4.900 16.600v-1.700a7.100 7.100 0 0 1 4.400-6.500M19.100 16.600v-1.700a7.100 7.100 0 0 0-4.400-6.500M9.300 11.800V6.300A1.100 1.100 0 0 1 10.400 5.200h3.200a1.100 1.100 0 0 1 1.100 1.100v5.500" fill="none" stroke="black" stroke-width="1.900" stroke-linecap="round" stroke-linejoin="round"/></svg>');
+  --m-me:    url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4.200" fill="none" stroke="black" stroke-width="1.900"/><path d="M4.200 20.600c.7-4.200 3.700-6.200 7.800-6.200s7.100 2 7.800 6.200" fill="none" stroke="black" stroke-width="1.900" stroke-linecap="round"/></svg>');
+}
+
+/* the week */
+:root[data-mode="own"] .banked { padding: 1.05rem 1.15rem 1.1rem; }
+:root[data-mode="own"] .banked-main { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .1rem .8rem; }
+:root[data-mode="own"] .banked-main::after { content: ""; order: 3; flex: 0 0 100%; }
+:root[data-mode="own"] .banked-k { order: 1; flex: 0 1 auto; }
+:root[data-mode="own"] .banked-sub { display: contents; }
+:root[data-mode="own"] .banked-v { order: 4; font-family: var(--face); font-size: min(3.2rem, 13.4vw); font-weight: 800; line-height: .95; letter-spacing: -.02em; }
+:root[data-mode="own"][data-theme="shield"] .banked-v { font-size: min(3.9rem, 16vw); letter-spacing: -.01em; }
+:root[data-mode="own"] .banked-v::after { content: "h"; margin-left: .18em; font-size: .46em; font-weight: 700; color: var(--ink-2); }
+.wk-when { order: 2; font-size: .92rem; white-space: nowrap; color: var(--ink-2); }
+.wk-pay { order: 5; margin-left: auto; font-size: .95rem; white-space: nowrap; color: var(--ink-2); }
+.wk-pay b { font-family: var(--face); font-size: min(1.9rem, 8vw); font-weight: 800; line-height: 1; letter-spacing: -.01em; color: var(--green); }
+:root[data-theme="shield"] .wk-pay b { font-size: min(2.3rem, 9.6vw); letter-spacing: 0; }
+.wbars { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: min(.5rem, 1.9vw); margin-top: .7rem; }
+.wb { display: block; min-width: 0; padding: 0; text-align: center; color: var(--ink-2); }
+.wb > span { display: block; }
+.wb-n { height: 1.45rem; font-family: var(--face); font-size: min(1.15rem, 4.7vw); font-weight: 800; line-height: 1.45rem; font-variant-numeric: tabular-nums; color: var(--ink); }
+.wb-b { position: relative; height: 5.4rem; border-radius: 10px; background: var(--sunk); overflow: hidden; }
+.wb-b i { position: absolute; inset: auto 0 0; height: var(--h, 0%); border-radius: 10px; overflow: hidden; background: linear-gradient(to top, var(--bar-2), var(--bar)); transition: height .6s cubic-bezier(.2, .9, .25, 1); }
+.wb-b i::before { content: ""; position: absolute; inset: 0 0 auto; height: var(--o, 0%); background: var(--late); }
+.wb-d { width: 1.6rem; margin: .35rem auto 0; border-radius: 99px; font-size: min(.95rem, 4vw); font-weight: 700; line-height: 1.6rem; }
+.wb.today .wb-b::after { content: ""; position: absolute; inset: 0; border: 2px solid var(--ink); border-radius: inherit; }
+.wb.today .wb-d { background: var(--ink); color: var(--paper); }
+.wb.next .wb-b { opacity: .5; }
+.wb.next .wb-d { color: var(--ink-3); font-weight: 600; }
+.wb:active .wb-b { box-shadow: 0 0 0 2px var(--amber); }
+@media (prefers-reduced-motion: reduce) { .wb-b i { transition: none; } }
+:root[data-mode="own"] .banked .meter { margin-top: .8rem; }
+:root[data-mode="own"] .banked .meter-note { margin-top: .6rem; text-wrap: pretty; }
+.wk-last { display: block; margin-top: .3rem; text-wrap: balance; }
+
+/* what he does with it */
+.acts { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: .35rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.acts button { display: flex; flex-direction: column; align-items: center; gap: .4rem; min-width: 0; padding: 0; font-size: min(.86rem, 3.5vw); font-weight: 640; line-height: 1.2; text-align: center; color: var(--ink); overflow-wrap: break-word;
+  /* only a word too long for its column is ever split, never a short one */
+  hyphens: auto; hyphenate-limit-chars: 10 5 3; -webkit-hyphenate-limit-before: 5; -webkit-hyphenate-limit-after: 3; }
+.act-c { position: relative; display: grid; place-items: center; width: min(3.1rem, 14vw); aspect-ratio: 1; border-radius: 50%; background: var(--sunk); border: 1.5px solid var(--line-2); color: var(--ink); }
+:root[data-theme="shield"] .act-c { background: var(--tint); }
+.acts button:active .act-c { border-color: var(--amber); color: var(--amber); }
+.acts .ask .act-c::after { content: ""; position: absolute; top: -1px; right: -1px; width: .85rem; height: .85rem; border-radius: 50%; background: var(--amber); border: 2px solid var(--card); }
+
+/* the form */
+.form-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem .8rem; margin: .1rem 0 .85rem; scroll-margin-top: calc(env(safe-area-inset-top, 0px) + 1.4rem); }
+.form-top h2 { margin: 0; font-size: 1.3rem; font-weight: 720; line-height: 1.1; }
+:root[data-theme="shield"] .form-top { margin-top: .75rem; }
+:root[data-theme="shield"] .form-top h2 { font-family: var(--display); font-size: 1.55rem; font-weight: 800; letter-spacing: .015em; text-transform: uppercase; }
+.form-top h2 { flex: 0 1 auto; }
+.when { flex: 1 1 auto; max-width: 24rem; display: flex; gap: 3px; padding: 3px; border-radius: 12px; background: var(--sunk); }
+.when button { flex: 1 1 auto; position: relative; min-height: 38px; padding: .3rem .85rem; border-radius: 9px; font-size: .95rem; font-weight: 650; color: var(--quiet); }
+.when button::after { content: ""; position: absolute; inset: -5px 0; }
+.when button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+:root[data-theme="shield"] .when button { font-family: var(--display); font-size: 1.08rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+:root[data-mode="own"] .entry .row2 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.25rem), 1fr)); gap: .6rem; margin-bottom: .6rem; }
+/* Text is as big as its own box allows, and never under 16px: an iPhone zooms
+   the whole page into a smaller one. */
+:root[data-mode="own"] .entry .line { container-type: inline-size; position: relative; display: block; padding: .55rem .85rem .6rem; border: 1.5px solid var(--line); border-radius: 12px; background: var(--sunk); }
+:root[data-mode="own"] .entry .line > span { display: block; min-width: 0; margin-bottom: .1rem; }
+:root[data-mode="own"] .entry .line:not(.need) > span { color: var(--quiet); }
+:root[data-mode="own"] .entry .line input { display: block; width: 100%; height: 1.75rem; min-height: 0; padding-block: 0; line-height: 1.75rem; font-size: clamp(16px, 14cqi, 1.2rem); font-weight: 680; text-align: left; }
+/* The whole box opens the calendar; its little picture stood on the year. */
+:root[data-mode="own"] #fDate::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
+:root[data-mode="own"] .entry .line input::placeholder { font-size: 1.05rem; font-weight: 500; }
+@media (prefers-color-scheme: light) { :root[data-mode="own"]:not([data-theme]) .entry .line { --ink-3: #5d636e; } }
+:root[data-mode="own"] .entry .line input::-webkit-date-and-time-value { min-height: 0; margin: 0; line-height: 1.75rem; text-align: left; }
+:root[data-mode="own"] .entry .line:focus-within { border-color: var(--amber); }
+:root[data-mode="own"] .entry .row2 .line:nth-child(2):not(.need) { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; align-content: start; gap: 0 .1rem; }
+:root[data-mode="own"] .entry .row2 .line:nth-child(2):not(.need) > span { grid-area: 1 / 1 / 2 / 3; }
+:root[data-mode="own"] .entry .row2 .line:nth-child(2):not(.need)::before { content: "$"; grid-area: 2 / 1; font-family: var(--num); font-size: clamp(16px, 14cqi, 1.2rem); font-weight: 680; line-height: 1.75rem; color: var(--ink-2); }
+:root[data-mode="own"] .entry .row2 .line:nth-child(2):not(.need) input { grid-area: 2 / 2; }
+:root[data-mode="own"] .entry .line.need::after { inset: -1.5px; border-radius: 12px; }
+:root[data-mode="own"] .sug { padding-top: .6rem; }
+:root[data-mode="own"] .hero-hours { margin: .6rem 0 .8rem; }
+:root[data-mode="own"] .tally { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .2rem .9rem; margin-bottom: .9rem; padding: 0 .15rem; }
+:root[data-mode="own"] .split { display: block; }
+:root[data-mode="own"] .split .sum { display: block; padding: 0; border: 0; font-size: 1.1rem; line-height: 1.45; color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+:root[data-mode="own"] .split .sum.x-ot { color: var(--amber); }
+:root[data-mode="own"] .gross { display: flex; align-items: baseline; gap: .6rem; margin-left: auto; padding: 0; }
+
+/* his days, by the week */
+.wk { margin-bottom: .9rem; overflow: hidden; container-type: inline-size; }
+/* the week at the left, its hours and pay at the right: two columns, so no phone's letters push one onto a line of its own */
+.wk-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: .1rem .75rem; padding: .8rem 1rem .75rem; background: color-mix(in srgb, var(--sunk) 60%, var(--card)); border-bottom: 1px solid var(--line); }
+.wk-top h3 { grid-area: 1 / 1; margin: 0; font-family: var(--face); font-size: 1.15rem; font-weight: 750; line-height: 1.2; }
+.wk-range { grid-area: 2 / 1; font-size: .9rem; color: var(--quiet); }
+.wk-sum { grid-area: 1 / 2; text-align: right; font-family: var(--face); font-size: 1.2rem; white-space: nowrap; }
+.wk-sum b { font-weight: 800; }
+.wk-sum .gr { margin-left: .4rem; color: var(--green); }
+.wk-ot { grid-area: 2 / 2; font-size: .9rem; text-align: right; color: var(--amber); }
+:root[data-theme="shield"] .wk-top h3 { font-weight: 800; letter-spacing: .03em; text-transform: uppercase; }
+:root[data-theme="shield"] .wk-sum { font-size: 1.4rem; }
+@container (max-width: 20rem) { .wk-range { grid-column: 1 / -1; } .wk-ot { grid-area: 3 / 1 / auto / -1; } }
+:root[data-mode="own"] .log-day {
+  --day: min(3.1rem, 15vw);
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 .75rem; align-items: baseline; align-content: start;
+  min-height: 5.4rem; margin: 0; padding: .8rem 1rem .85rem calc(var(--day) + 1.8rem);
+  border: 0; border-radius: 0; background: none; box-shadow: none;
+}
+:root[data-mode="own"] .log-day + .log-day { border-top: 1px solid var(--line); }
+:root[data-mode="own"] .log-day > * { grid-column: 1 / 3; margin-top: .3rem; padding-right: 2rem; }
+:root[data-mode="own"] .log-day > .log-when { position: absolute; grid-area: auto; left: 1rem; top: .85rem; width: var(--day); margin: 0; padding: .35rem 0 .4rem; border: 1.5px solid var(--line-2); border-radius: 10px; background: var(--sunk); }
+:root[data-mode="own"] .log-when .lw-line { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+:root[data-mode="own"] .log-when .lw-block { display: flex; flex-direction: column; align-items: center; gap: .1rem; font-family: var(--face); text-transform: uppercase; color: var(--quiet); }
+:root[data-mode="own"] .ld-dow { font-size: .78rem; font-weight: 700; letter-spacing: .08em; line-height: 1.1; }
+:root[data-mode="own"] .ld-day { font-size: 1.6rem; font-weight: 800; line-height: .95; color: var(--ink); }
+:root[data-mode="own"] .ld-mon { display: none; }
+:root[data-mode="own"] .log-day > .log-co { grid-area: 1 / 1; margin: 0; padding: 0; }
+:root[data-mode="own"] .log-hrs { display: contents; }
+:root[data-mode="own"] .log-hrs .lh-w { grid-column: 1 / 3; margin-top: .1rem; padding-right: 2rem; font-family: inherit; font-size: 1rem; font-weight: 500; color: var(--ink-2); }
+:root[data-mode="own"] .log-hrs .gr { grid-area: 1 / 2; }
+:root[data-mode="own"] .log-day > .log-x { position: absolute; grid-area: auto; top: 2.3rem; right: .25rem; margin: 0; padding: 0; }
+:root[data-mode="own"] .log-meta { font-size: .8125rem; }
+:root[data-mode="own"] .lm-hash, :root[data-mode="own"] .lm-dot { display: none; }
+
+/* the calendar in his week's colours */
+:root[data-mode="own"]:is([data-theme="shield"], [data-theme="jobsite"]) .cal-cell.has { background: color-mix(in srgb, #5f97ea var(--i, 20%), var(--sunk)); }
+:root[data-mode="own"]:is([data-theme="america"], [data-theme="dark"]) .cal-cell.has { background: color-mix(in srgb, #7d97c4 var(--i, 20%), var(--sunk)); }
+
+:root[data-mode="own"] .cal-cell.has .dn { color: color-mix(in srgb, var(--ink) 94%, transparent); }
+
+/* who the log is for: a picture beside each answer */
+.row-ic { width: 2.2rem; height: 2.2rem; color: var(--amber); }
+.sheet-row:has(.row-ic) { padding-block: 1.05rem; }
+.sheet-row:has(.row-ic) .lbl { font-size: 1.12em; }
+.sheet-row:has(.row-ic) .sub { font-size: .9rem; line-height: 1.4; }
+
