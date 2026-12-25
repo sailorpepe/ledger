@@ -28,7 +28,7 @@
  * never touched a network.
  */
 
-const VERSION = 'ledger-1.2-b4'
+const VERSION = 'ledger-1.2.1-b1'
 const SHELL = `${VERSION}-shell`
 const DATA = 'ledger-data'
 

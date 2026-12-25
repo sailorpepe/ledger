@@ -132,6 +132,40 @@ function jot(edit) {
   } catch { return false }
 }
 
+/* ---- open twice ----
+   On the web Ledger can be open in two tabs, and each one holds the log, the
+   clock and the days that wait in its own memory. A tab left open since Monday
+   still showed Monday: Punch in there wrote over the clock that was running,
+   and a day logged there was sealed onto an entry that was no longer the last.
+   So every change leaves a mark where both can see it: a random word, and how
+   often everything was erased or restored. It says nothing else about him. A
+   tab that finds a mark it didn't leave is behind, and reads everything again
+   before it does anything else (app.js, catchUp).
+   A lock between the tabs would not do: a phone stops a tab in the background,
+   and one stopped while it holds the lock keeps the other from saving at all. */
+
+const MARK_KEY = 'ledger.mark.v1'
+// The records the page holds a copy of, beside the log. The others are read
+// again each time, so a change to them leaves no mark.
+const HELD = new Set(['punch', 'waiting', 'payday', 'paychecks', 'certs'])
+let seen = null // the last change this tab knows of
+export const mark = () => { try { return localStorage.getItem(MARK_KEY) } catch { return seen } }
+seen = mark()
+// No mark at all is not another tab's doing: the browser cleared the page's
+// storage, and what this tab holds may be the last copy.
+export const behind = () => { const m = mark(); return m !== null && m !== seen }
+// m is the mark from before the reading began, so a change made during it still counts.
+export const caughtUp = (m) => { seen = m }
+const startsOf = (m) => Number(m?.split('.')[0]) || 0
+export const startedOver = () => startsOf(mark()) > startsOf(seen)
+
+// A tab that was behind stays behind: it still hasn't seen the other's change.
+function changed(over = false) {
+  const inStep = !behind(), m = `${startsOf(mark()) + (over ? 1 : 0)}.${Math.random().toString(36).slice(2)}`
+  try { localStorage.setItem(MARK_KEY, m) } catch { return } // no room: the other tab sees it when it is opened again
+  if (inStep) seen = m
+}
+
 // Cut off, as opposed to turned down. Only then is the page enough: a phone
 // with no room left turns the database down, and has no room for localStorage
 // either, but that one never says so.
@@ -143,14 +177,15 @@ const inTurn = serial()
 
 // Answers true once the database has it, false while it waits on the page.
 // Kept in neither, it is an error the app has to say.
-async function keep({ note, write, strike, undo }) {
+async function keep({ note, write, strike, undo, held = true }) {
   const jotted = jot(note)
   try { await inTurn(write) } catch (cause) {
-    if (jotted && cutOff(cause)) return false
+    if (jotted && cutOff(cause)) { if (held) changed(); return false }
     if (jotted) jot(undo)
     throw Object.assign(new Error('kept nowhere', { cause }), { notKept: true })
   }
   jot(strike)
+  if (held) changed()
   return true
 }
 
@@ -201,7 +236,7 @@ export function put(entry) {
 export const replaceAll = (entries) => inTurn(() => tx(STORE, 'readwrite', (s) => {
   s.clear()
   for (const e of entries) s.put(e)
-}, WHOLE_LOG)).then(() => { jot((s) => { s.rows = [] }) })
+}, WHOLE_LOG)).then(() => { jot((s) => { s.rows = [] }); changed(true) })
 
 // What each record last was, for as long as the database can't be asked. A
 // copy both ways, because the app changes its own in place.
@@ -230,6 +265,7 @@ export function setMeta(k, v) {
     write: () => tx(META, 'readwrite', (s) => s.put(v, k)).then(() => { remember(k, v) }),
     strike: mine((m) => { delete m[k] }),
     undo: mine((m) => { if (k in before) m[k] = before[k]; else delete m[k] }),
+    held: HELD.has(k),
   })
 }
 
@@ -238,12 +274,13 @@ export const metaKeys = () => tx(META, 'readonly', (s) => s.getAllKeys())
 
 // The localStorage keys Erase removes: every one of Ledger's ('ledger.') but
 // those it is told to keep. Other pages on a shared web address keep theirs.
-// Includes the pre-release copy of the log the old build left behind.
+// Includes the pre-release copy of the log the old build left behind. The mark
+// stays: it is how another open tab learns that everything is gone.
 export function erasableKeys(storage, keep) {
   const out = []
   for (let i = 0; i < storage.length; i++) {
     const k = storage.key(i)
-    if (typeof k === 'string' && k.startsWith('ledger.') && !keep.has(k)) out.push(k)
+    if (typeof k === 'string' && k.startsWith('ledger.') && k !== MARK_KEY && !keep.has(k)) out.push(k)
   }
   return out
 }
@@ -259,7 +296,7 @@ export const eraseAll = () => inTurn(() => connected((db) => {
   t.objectStore(STORE).clear()
   t.objectStore(META).clear()
   return t
-}, WHOLE_LOG)).then(() => { last.clear(); jot((s) => { s.rows = []; s.meta = {} }) })
+}, WHOLE_LOG)).then(() => { last.clear(); jot((s) => { s.rows = []; s.meta = {} }); changed(true) })
 
 // One-time lift of anything written by the old localStorage build. Left in
 // place rather than deleted, so a failed migration doesn't lose the only copy.

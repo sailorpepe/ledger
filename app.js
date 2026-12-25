@@ -370,6 +370,7 @@ async function sealEntry(draft) {
 // and why a lawyer can still trust the rest of the page.
 async function voidEntry(hash) {
   await chainWrite(async () => {
+    if (readLog().some((e) => e.voids === hash)) return // crossed out already, in another tab
     const prev = chainHead(readLog())
     const body = {
       kind: 'void',
@@ -605,6 +606,7 @@ function showSheet() {
   const sheet = $('#sheet')
   if (sheet.hidden && !sheet.contains(document.activeElement)) sheetOpener = document.activeElement
   sheet.hidden = false
+  dayAsk = false
   // From the top: a long sheet came back where the last one was left. It has
   // to be on the screen for that, a hidden one keeps its place.
   $('.sheet-panel').scrollTop = 0
@@ -1063,8 +1065,10 @@ function rollDay(moveDate = true) {
   if (dayKey() !== shownDay) { paintToday(); paintEntries(); paintNotices(); paintCards(); paintPunchReceipt() }
 }
 
-function onResume() {
+async function onResume() {
   if (document.visibilityState !== 'visible') return
+  // First what another tab did: a clock it has ended is not asked about.
+  if (isBehind()) await catchUp()
   rollDay(!formInUse())
   if ($('#sheet').hidden) punchForgotCheck()
   store.settle()
@@ -1103,11 +1107,7 @@ async function initLog() {
   $('#dToday').addEventListener('click', () => logDay(dayKey()))
   $('#dYesterday').addEventListener('click', () => logDay(addDays(dayKey(), -1)))
 
-  // Your rate barely changes. Ask once, remember it, let it be corrected.
-  const lastRate = localStorage.getItem(RATE_KEY)
-  // In dollars and cents, as the scale prefills it: after the first day was
-  // logged the field said "53" where it had said "53.00".
-  if (lastRate) $('#fRate').value = Number(lastRate) > 0 ? Number(lastRate).toFixed(2) : lastRate
+  fillRate()
   $('#fRate').addEventListener('input', paintHours)
 
   $$('.daytype button').forEach((b) => b.addEventListener('click', () => {
@@ -1239,6 +1239,7 @@ async function initLog() {
   addEventListener('pagehide', keepForm)
   document.addEventListener('visibilitychange', onResume)
   addEventListener('pageshow', (e) => { if (e.persisted) onResume() })
+  watchOtherTabs()
   // A screen left on across midnight never comes back from anywhere: once a
   // minute, the same check moves the date nobody touched to the new day,
   // unless the form is in use.
@@ -1387,7 +1388,7 @@ async function sealDay() {
   // held was not about its day: it is filled in from its punch again.
   const waited = PUNCH || WAITING.length
   for (const w of WAITING) if (w.punch === punchMeta) w.form = null
-  WAITING = WAITING.filter((w) => w.punch !== punch)
+  WAITING = WAITING.filter((w) => w.punch.inAt !== punch?.inAt)
   clockForm = null
   punchMeta = null
   formTouchedAt = 0
@@ -1588,7 +1589,6 @@ function paintBars(days) {
 }
 
 function paintEntries() {
-  const log = readLog()
   if (OWN()) paintWeek(); else paintPlanYear()
 
   CONTRACTOR_SUG = [...new Set(activeLog().map((e) => e.contractor).filter(Boolean))]
@@ -1598,7 +1598,8 @@ function paintEntries() {
   paintBackupState()
 
   const list = $('#entryList')
-  if (!log.length) {
+  // His only day crossed out is an empty list too, not a blank one.
+  if (!activeLog().length) {
     list.innerHTML = `<div class="empty"><p>${t('emptyLog')}</p></div>`
     return
   }
@@ -1802,6 +1803,7 @@ let punchNoteLine = ''    // the lunch line that punch-out wrote into the note
 let punchNoteOff = false  // that line was taken out of the note for another date
 let clockForm = null      // the form while on the clock, when no punch-out waits in it
 let keepDue = null
+let dayAsk = false        // the sheet on the screen asks about the clock or the day in the form
 
 const fmtClock = (iso) => new Date(iso).toLocaleTimeString(LOC(), inZone({ hour: 'numeric', minute: '2-digit' }))
 
@@ -1859,6 +1861,14 @@ async function setPunch(v) {
 
 const FRESH = { date: null, type: null, total: null, note: '', line: '', off: false, short: null, shortLine: '' }
 
+// Your rate barely changes. Ask once, remember it, let it be corrected.
+function fillRate() {
+  const lastRate = localStorage.getItem(RATE_KEY)
+  // In dollars and cents, as the scale prefills it: after the first day was
+  // logged the field said "53" where it had said "53.00".
+  if (lastRate) $('#fRate').value = Number(lastRate) > 0 ? Number(lastRate).toFixed(2) : lastRate
+}
+
 // null is the form's own default, which goes on following the calendar.
 const readForm = () => ({
   date: dateUntouched ? null : $('#fDate').value,
@@ -1895,6 +1905,7 @@ const saveWaiting = () => store.setMeta('waiting', { punches: WAITING, clock: PU
 // punch itself does say it (punchedOut).
 function keepForm() {
   clearTimeout(keepDue)
+  if (isBehind()) return // what another tab kept is newer
   const w = WAITING.find((x) => x.punch === punchMeta), form = readForm()
   if (!w && !PUNCH) return
   if (JSON.stringify(form) === JSON.stringify(w ? w.form : clockForm)) return
@@ -1917,10 +1928,12 @@ function showWaiting() {
 // the next one waiting.
 async function clearPunch() {
   const p = punchMeta
-  if (!(await askConfirm(t('punchClearQ'), t('punchClearSub', { d: punchDay(p), a: fmtClock(p.inAt), b: fmtClock(p.outAt) }), t('punchClearGo'), true))) return
+  const yes = askConfirm(t('punchClearQ'), t('punchClearSub', { d: punchDay(p), a: fmtClock(p.inAt), b: fmtClock(p.outAt) }), t('punchClearGo'), true)
+  dayAsk = true
+  if (!(await yes)) return
   let note = $('#fNote').value
   for (const line of [punchNoteLine, shortNoteLine]) if (line && note.includes(line)) note = note.replace(line, '').replace(/\s{2,}/g, ' ').trim()
-  WAITING = WAITING.filter((w) => w.punch !== p)
+  WAITING = WAITING.filter((w) => w.punch.inAt !== p.inAt)
   punchMeta = null
   $('#punchSummary').hidden = true
   fillForm({ ...FRESH, note })
@@ -1935,6 +1948,7 @@ function askLunch(outISO, title, rows, onPick) {
   const { inAt, outAt } = PUNCH, sheet = $('#sheet')
   store.setMeta('punch', { inAt, outAt: outISO }).catch(() => {})
   openSheet(title, outAt ? [{ info: true, label: t('punchOutAgain', { t: fmtClock(outAt) }) }, ...rows] : rows, onPick)
+  dayAsk = true
   const watch = new MutationObserver(() => {
     if (!sheet.hidden) return
     watch.disconnect()
@@ -1969,6 +1983,7 @@ function ownPunchOut(inAt, outISO) {
     if (r.act !== 'other') return finish(r.m)
     // An empty box: 30 and his own length were just passed over.
     askLunchMinutes(t('ownLunchLenQ'), t('ownLunchGo'), (m) => { setOwnRules({ lunchMin: m }); finish(m) }, '')
+    dayAsk = true
   })
 }
 
@@ -2035,7 +2050,7 @@ async function punchedOut(punch) {
   fillForm({ ...f, type: mine.type, note: [mine.note.trim(), f.line].filter(Boolean).join(' ') })
   WAITING.push({ punch, form: readForm() })
   showPunch(null)
-  if (rounded < 8 && !OWN()) askShort()
+  if (rounded < 8 && !OWN()) { askShort(); dayAsk = true }
   announce(rounded === 1 ? t('punchedOutSayOne') : t('punchedOutSay', { h: hrs(rounded) }))
   // Kept as waiting first, and only then off the clock: closed in between, the
   // punch is there, not gone (initStorage).
@@ -2067,7 +2082,9 @@ function punchForgotCheck(force = false) {
       const out = finishAfter(PUNCH.inAt, v.fin)
       if (out) punchOutFlow(out.toISOString())
     })
+    dayAsk = true
   })
+  dayAsk = true
   return true
 }
 
@@ -2758,18 +2775,106 @@ async function backedUp(count, at = new Date().toISOString()) {
   await store.setMeta('nagSnoozedAt', null)
 }
 
-async function initStorage() {
-  const moved = await loadLog()
-  PAYDAY = await store.getMeta('payday') ?? null
-  PAYCHECKS = (await store.getMeta('paychecks')) ?? []
-  PUNCH = await store.getMeta('punch') ?? null
+// What is kept beside the log: his payday and paychecks, the clock, and the
+// days punched out and not logged yet.
+async function readKept(log) {
+  const payday = await store.getMeta('payday') ?? null
+  const paychecks = (await store.getMeta('paychecks')) ?? []
+  const punch = await store.getMeta('punch') ?? null
   const kept = readWaiting(await store.getMeta('waiting'))
   // The app can be closed between two writes. A punch in the log waits no
   // more, and one that waits or is logged is off the clock.
-  const logged = new Set(readLog().map((e) => e.punch?.inAt))
-  WAITING = kept.punches.filter((w) => !logged.has(w.punch.inAt))
-  if (PUNCH && (logged.has(PUNCH.inAt) || WAITING.some((w) => w.punch.inAt === PUNCH.inAt))) setPunch(null).catch(() => {})
-  if (PUNCH && kept.clock.of === PUNCH.inAt) clockForm = kept.clock.form
+  const logged = new Set(log.map((e) => e.punch?.inAt))
+  const waiting = kept.punches.filter((w) => !logged.has(w.punch.inAt))
+  const over = !!punch && (logged.has(punch.inAt) || waiting.some((w) => w.punch.inAt === punch.inAt))
+  const on = !!punch && !over
+  return { payday, paychecks, waiting, over, punch: on ? punch : null, form: on && kept.clock.of === punch.inAt ? kept.clock.form : null }
+}
+
+function takeKept(k) {
+  PAYDAY = k.payday
+  PAYCHECKS = k.paychecks
+  PUNCH = k.punch
+  WAITING = k.waiting
+  clockForm = k.form
+}
+
+/* ---- open twice ----
+   Another tab has logged a day, started the clock or ended it (store.js).
+   This one reads everything again, the way it does when it starts, before he
+   can tap on something that is no longer so. */
+
+let catching = null, gaveUp = null
+// The iPhone app is one page and never open twice.
+const isBehind = () => !NATIVE && store.behind() && store.mark() !== gaveUp
+const catchUp = () => (catching ??= readAgain().finally(() => { catching = null }))
+
+async function readAgain() {
+  let mark, now
+  // One tap over there can write twice: until nothing changed while reading.
+  do {
+    mark = store.mark()
+    const read = async () => { await loadCerts().catch(() => {}); const log = await store.readAll(); return { log, kept: await readKept(log) } }
+    now = await Promise.race([read(), new Promise((r) => setTimeout(r, 3000))]).catch(() => null)
+  } while (now && mark !== store.mark())
+  // The database doesn't answer: this tab goes on with what it has.
+  if (!now) { gaveUp = mark; return }
+
+  // Erased or restored over there: this tab starts over too, or what it showed
+  // before, down to his name and his rate, stays on the screen.
+  if (store.startedOver()) return location.reload()
+  // Not one of its days is there any more, and he erased nothing: the browser
+  // threw them out. This tab has the last copy and keeps it, to be backed up.
+  if (LOG.length && !now.log.some((e) => LOG.some((x) => x.hash === e.hash))) { gaveUp = mark; return }
+
+  // Words typed here for a day without a punch are kept nowhere else. They
+  // stay, and a day that waits comes after them, as it does after Log it.
+  // Anything else in the form is kept with its punch, and the newest shows.
+  const clock = PUNCH?.inAt, day = punchMeta?.inAt, had = clock || day
+  const his = !had && (formInUse() || !!$('#fNote').value.trim())
+  store.caughtUp(mark)
+  LOG = now.log
+  takeKept(now.kept)
+  showPunch(PUNCH)
+  if (!his) {
+    clearRefusal()
+    fillRate()
+    punchMeta = null
+    $('#punchSummary').hidden = true
+    if (WAITING.length) showWaiting()
+    else if (clockForm || had) fillForm(clockForm ?? FRESH)
+    else paintHours()
+  }
+  if (!refusedKey) $('#saveHint').textContent = his && WAITING.length ? notLogged(WAITING.at(-1).punch) : t('sealedHint')
+  // A question about a clock or a day that is gone goes with it.
+  if (dayAsk && !$('#sheet').hidden && (clock !== PUNCH?.inAt || day !== punchMeta?.inAt)) closeSheet()
+  // Punched out over there with the lunch question still open: asked here too,
+  // as it is at the start.
+  if (PUNCH?.outAt && $('#sheet').hidden) punchOutFlow(PUNCH.outAt)
+  paintEntries()
+  logChanged()
+  paintNotices()
+}
+
+function watchOtherTabs() {
+  // At once when both are on the screen; otherwise when he comes back (onResume).
+  const look = () => { if (isBehind()) catchUp() }
+  addEventListener('storage', look)
+  addEventListener('focus', look)
+  // A tap that comes before that is done only brings this tab up to date.
+  document.addEventListener('click', (e) => {
+    if (!isBehind()) return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    catchUp()
+  }, true)
+}
+
+async function initStorage() {
+  const moved = await loadLog()
+  const kept = await readKept(readLog())
+  takeKept(kept)
+  if (kept.over) store.setMeta('punch', null).catch(() => {})
   const p = await store.requestPersistence()
   PERSISTED = p.persisted
   store.settle()
@@ -3940,7 +4045,7 @@ function addPrintedDate(c, problem = null) {
   ], (vals) => {
     const why = !isISODate(vals.expires) ? 'badDate' : vals.expires < c.issued ? 'expiresBefore' : null
     if (why) { addPrintedDate(c, why); return }
-    c.expires = vals.expires
+    CERTS = CERTS.map((x) => (x.id === c.id ? { ...x, expires: vals.expires } : x))
     saveCerts()
   })
 }
@@ -4021,7 +4126,7 @@ function paintCerts() {
     if (!c) return
     const what = [certName(c.type), c.number].filter(Boolean).join(' · ')
     if (!(await askConfirm(t('removeCardQ'), t('removeCardSub', { card: what }), t('removeCard'), true))) return
-    CERTS = CERTS.filter((x) => x !== c)
+    CERTS = CERTS.filter((x) => x.id !== c.id)
     saveCerts()
   }))
   $$('#certBody [data-date]').forEach((b) => b.addEventListener('click', () => {
