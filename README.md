@@ -1,70 +1,79 @@
-# Ledger — web version
+<p align="center">
+<a href="https://sailorpepe.github.io/ledger/"><img src="https://raw.githubusercontent.com/sailorpepe/ledger-work-log/main/share.jpg" width="760" alt="Did they pay you right? A pay stub for $1,440 with a red stamp: $80 short"></a>
+</p>
 
-**The browser build of [Ledger](https://sailorpepe.github.io/ledger/), a free
-work log for union construction laborers. Open the link, use the app. Nothing
-to install.**
+<h1 align="center">Ledger</h1>
 
-| | |
-|---|---|
-| **Open it** | https://sailorpepe.github.io/ledger/ |
-| **Support** | https://sailorpepe.github.io/ledger-help/ |
-| **Privacy** | https://sailorpepe.github.io/ledger-help/privacy.html |
-| **Contact** | ledger@the-undesirables.com |
+<p align="center"><b>A free work log for anyone paid by the hour.</b><br>
+Punch in, log your day in twenty seconds, and check your paycheck against your own record.<br>
+Open the link and use it. Nothing to install, no account. It is not the crypto wallet.</p>
 
-Built by a union laborer, for the guys he works with.
+<p align="center">
+<a href="https://sailorpepe.github.io/ledger/"><b>Open Ledger in your browser</b></a> &nbsp;·&nbsp;
+<a href="https://apps.apple.com/us/app/ledger-union-work-log/id6797896983">Get the iPhone app</a> &nbsp;·&nbsp;
+<a href="https://sailorpepe.github.io/ledger-work-log/">Watch the video</a> &nbsp;·&nbsp;
+<a href="https://sailorpepe.github.io/ledger-help/">Help</a> &nbsp;·&nbsp;
+<a href="https://sailorpepe.github.io/ledger-help/privacy.html">Privacy</a>
+</p>
 
----
+<p align="center">
+<img src="https://raw.githubusercontent.com/sailorpepe/ledger-work-log/main/shots/01.jpg" width="160" alt="Your week as bars: 49.5 hours and $1,736, with overtime in orange">
+<img src="https://raw.githubusercontent.com/sailorpepe/ledger-work-log/main/shots/02.jpg" width="160" alt="Were you paid right? A paycheck $80.00 under the days in the log, with overtime that may be missing">
+<img src="https://raw.githubusercontent.com/sailorpepe/ledger-work-log/main/shots/03.jpg" width="160" alt="The punch clock, running since 7:00 AM, with a big red Punch out button">
+<img src="https://raw.githubusercontent.com/sailorpepe/ledger-work-log/main/shots/08.jpg" width="160" alt="For union laborers: a pension fund, 81.4% funded, in the green zone">
+</p>
 
-## Why a web version exists
+Built by a union laborer. First it was for the guys he works with. Since version 1.2 it is for anyone who gets paid by the hour.
 
-The iPhone app is on the App Store. This is for everyone else — Android, an old
-phone, a borrowed one, or a guy who does not want to install anything to try
-something a stranger handed him at a picnic.
+## What it does
 
-It is the same app: the same punch clock, the same overtime rules read out of
-the collective agreement, the same hash-chained log, the same federal filings.
+**For everyone**
 
-**Add to Home Screen** puts an icon on the phone that opens it full screen with
-no browser chrome. On iPhone: Share → Add to Home Screen. On Android: the menu
-→ Add to Home Screen.
+- **Punch clock.** Punch in, punch out, and the hours are filled in for you to look over. Or just type them.
+- **A record that shows changes.** Every day you log is sealed onto the one before it, with the time you wrote it down.
+- **Your cards,** like OSHA, CPR or forklift, with a warning before they run out.
+- **English, Spanish and Polish,** three letter sizes, six looks.
 
-## It works with no signal
+**Just my own hours,** for anyone paid by the hour
 
-A service worker caches the app itself on first visit, so it opens in a basement
-or a hole with no bars — which is exactly where a day gets logged. Filings and
-court data refresh when there is signal and fall back to the last copy when
-there is not.
+- **Your week as bars,** with your hours and your pay. Overtime goes by your own rule: after 40 hours a week, after 8 hours a day, or none.
+- **Were you paid right?** Type in what you were paid. Ledger compares it with the days you logged and tells you if something looks off, like a short check or missing overtime.
+- **Timesheet** for this week, last week or both, to read, send or open in a spreadsheet.
 
-## What the web version cannot do
+**Union laborers around Chicago**
 
-- **The microphone.** Dictation on the iPhone app runs on-device through Apple's
-  speech recognition. A browser has no equivalent that keeps the audio on the
-  phone, and sending a laborer's voice to somebody's server to save him typing
-  is not a trade worth making. Type the note here.
-- **Notifications.** Held back in both builds for now.
+- **Overtime by the agreement:** weekday, Saturday, Sunday and holiday, four-10s.
+- **Your pension fund and your local's money,** from the reports they have to file.
+- **Who you work for:** the lawsuits benefit funds file against contractors, checked against your own log.
 
-Everything else is identical.
+Ledger compares your pay with your own log. It isn't legal advice.
 
-## Your data still never leaves your phone
+## Why a browser version exists
 
-Same as the app: no account, no server, no analytics. What you log is written to
-storage in your own browser and stays there. Use **Settings → Back up** and keep
-the files somewhere safe — clearing your browser data would erase the log, and
-nobody else has a copy.
+The iPhone app is in the App Store. This is for everyone else: Android, a computer, an old phone, a borrowed one, or someone who doesn't want to install anything to try what a stranger handed him at a picnic. It is the same app.
+
+**Put it on your home screen.** On iPhone, in Safari: Share → Add to Home Screen. On Android: the menu → Add to Home Screen. It gets an icon and opens full screen. On iPhone it also keeps your days safer: Safari may erase what a website saved if you don't open it for about a week, unless it's on your home screen.
+
+**It works with no signal.** Your first visit saves the app in your browser, so it opens in a basement or a hole with no bars, which is exactly where a day gets logged. The public records refresh when there is signal.
+
+**The one thing it can't do is listen.** In the iPhone app you can speak your note, and the phone turns it into text by itself. A browser can't promise to keep your voice on the phone, so here you type it.
+
+## Your days stay with you
+
+No account, no analytics, and nothing you log is ever sent anywhere. It is saved in your own browser and stays there. Clearing your browser's data erases it, and nobody else has a copy. So use **Settings → Save a backup** now and then and keep the files somewhere safe. A backup holds your work log, not your cards, paydays or settings.
+
+Questions: ledger@the-undesirables.com
 
 ## About this repository
 
-This is a deployed copy, generated from the private `union-tools` repository by
-`tools/deploy-web.sh`. Edits belong upstream, not here.
+These are the finished files your browser gets. They are made from the app's private source, so changes belong there, not here. Anyone can read a web app's code by opening it, and publishing it here is just being honest about that.
 
-A web app's code is readable by anyone who opens it — that is true of every web
-page ever served, and no amount of minifying changes it. Publishing it here is
-just being honest about that.
+## Independence
+
+Ledger is published by **The Undesirables LLC**. It is not affiliated with, endorsed by, sponsored by or connected to LIUNA, any local union, district council, benefit fund, or employer.
 
 ## Licence
 
-Copyright © 2026 The Undesirables LLC. All rights reserved. Free to use; not
-licensed for copying, modification or redistribution.
+Copyright © 2026 The Undesirables LLC. All rights reserved. Free to use; not licensed for copying, modification or redistribution.
 
-The public records it reads — U.S. Department of Labor filings, Form 5500
-filings, Illinois wage schedules, federal court dockets — belong to nobody.
+The public records it reads (U.S. Department of Labor filings, Form 5500 filings, Illinois wage schedules, federal court dockets) belong to nobody.
