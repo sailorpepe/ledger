@@ -17,10 +17,10 @@ Open the link and use it. Nothing to install, no account. It is not the crypto w
 </p>
 
 <p align="center">
-<img src="https://raw.githubusercontent.com/sailorpepe/ledger-work-log/main/shots/01.jpg" width="160" alt="Your week as bars: 49.5 hours and $1,736, with overtime in orange">
-<img src="https://raw.githubusercontent.com/sailorpepe/ledger-work-log/main/shots/02.jpg" width="160" alt="Were you paid right? A paycheck $80.00 under the days in the log, with overtime that may be missing">
-<img src="https://raw.githubusercontent.com/sailorpepe/ledger-work-log/main/shots/03.jpg" width="160" alt="The punch clock, running since 7:00 AM, with a big red Punch out button">
-<img src="https://raw.githubusercontent.com/sailorpepe/ledger-work-log/main/shots/08.jpg" width="160" alt="For union laborers: a pension fund, 81.4% funded, in the green zone">
+<img src="https://raw.githubusercontent.com/sailorpepe/ledger-work-log/main/shots/01.jpg" width="144" alt="Your week as bars: 49.5 hours and $1,736, with overtime in orange">
+<img src="https://raw.githubusercontent.com/sailorpepe/ledger-work-log/main/shots/02.jpg" width="144" alt="Were you paid right? A paycheck $80.00 under the days in the log, with overtime that may be missing">
+<img src="https://raw.githubusercontent.com/sailorpepe/ledger-work-log/main/shots/03.jpg" width="144" alt="The punch clock, running since 7:00 AM, with a big red Punch out button">
+<img src="https://raw.githubusercontent.com/sailorpepe/ledger-work-log/main/shots/08.jpg" width="144" alt="For union laborers: a pension fund, 81.4% funded, in the green zone">
 </p>
 
 Built by a union laborer. First it was for the guys he works with. Since version 1.2 it is for anyone who gets paid by the hour.
